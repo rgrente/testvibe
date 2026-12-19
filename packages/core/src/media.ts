@@ -6,10 +6,16 @@
  */
 import { rename, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { eq } from "drizzle-orm";
-import { media, type Database } from "@testvibe/db";
-import type { Media, MediaInput } from "./types.js";
+import { eq, inArray } from "drizzle-orm";
+import { event, media, person, unionPartner, type Database } from "@testvibe/db";
+import type { Media, MediaInput, Person, Visibility } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
+import {
+  effectiveVisibility,
+  isVisibleToAudience,
+  strictestVisibility,
+  type LivingPolicyOptions,
+} from "./privacy.js";
 
 export interface DeleteMediaFilesOptions {
   /** Répertoire contenant les fichiers physiques médias. */
@@ -169,9 +175,78 @@ export async function getMediaById(db: Database, id: number): Promise<Media> {
   return toMedia(row);
 }
 
+function toPerson(row: typeof person.$inferSelect): Person {
+  return {
+    id: row.id,
+    firstName: row.firstName,
+    lastName: row.lastName,
+    birthName: row.birthName,
+    birthDate: row.birthDate,
+    deathDate: row.deathDate,
+    gender: row.gender,
+    livingStatus: row.livingStatus,
+    visibility: row.visibility,
+  };
+}
+
 export async function getMediaByFilename(db: Database, filename: string): Promise<Media> {
   const [row] = await db.select().from(media).where(eq(media.filename, filename));
   if (!row) throw new NotFoundError("Media", filename);
+  return toMedia(row);
+}
+
+/**
+ * Resolves media visibility using direct indexed point queries on `media`,
+ * `person`, `event`, and `union_partner` instead of a full-database
+ * `privacyView()` scan. Enforces exact `strictestVisibility` inheritance.
+ */
+export async function getVisibleMediaByFilename(
+  db: Database,
+  filename: string,
+  audience: Visibility = "public",
+  options: LivingPolicyOptions = {},
+): Promise<Media> {
+  const [row] = await db.select().from(media).where(eq(media.filename, filename));
+  if (!row) throw new NotFoundError("Media", filename);
+
+  const linked: Visibility[] = [];
+  if (row.personId != null) {
+    const [personRow] = await db.select().from(person).where(eq(person.id, row.personId));
+    if (personRow) {
+      linked.push(effectiveVisibility(toPerson(personRow), options));
+    }
+  }
+  if (row.eventId != null) {
+    const [eventRow] = await db.select().from(event).where(eq(event.id, row.eventId));
+    if (eventRow) {
+      const linkedPersonIds = new Set<number>([eventRow.personId]);
+      if (eventRow.unionId != null) {
+        const partners = await db
+          .select({ personId: unionPartner.personId })
+          .from(unionPartner)
+          .where(eq(unionPartner.unionId, eventRow.unionId));
+        for (const partner of partners) {
+          linkedPersonIds.add(partner.personId);
+        }
+      }
+      const personRows = await db
+        .select()
+        .from(person)
+        .where(inArray(person.id, [...linkedPersonIds]));
+      const eventPersonVisibilities = personRows.map((p) => effectiveVisibility(toPerson(p), options));
+      linked.push(
+        eventPersonVisibilities.length === 0
+          ? "private"
+          : strictestVisibility([eventRow.visibility ?? "public", ...eventPersonVisibilities]),
+      );
+    }
+  }
+
+  if (linked.length === 0) throw new NotFoundError("Media", filename);
+  const required = strictestVisibility([row.visibility ?? "public", ...linked]);
+  if (!isVisibleToAudience(required, audience)) {
+    throw new NotFoundError("Media", filename);
+  }
   return toMedia(row);
 }
 

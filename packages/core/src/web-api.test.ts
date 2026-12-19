@@ -1,21 +1,45 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Event, Filiation, Person, Union } from "./types.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Event, Filiation, Media, Person, Union } from "./types.js";
 
 const fixtures = vi.hoisted(() => ({
   persons: [] as Person[],
   unions: [] as Union[],
   filiations: [] as Filiation[],
   events: [] as Event[],
+  media: {
+    id: 9,
+    personId: 1,
+    eventId: null,
+    filename: "photo.jpg",
+    originalName: "photo.jpg",
+    mimeType: "image/jpeg",
+    size: 42,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    visibility: "public",
+  } as Media,
+}));
+
+const loaderMocks = vi.hoisted(() => ({
+  listPersons: vi.fn(async () => fixtures.persons),
+  listUnions: vi.fn(async () => fixtures.unions),
+  listFiliations: vi.fn(async () => fixtures.filiations),
+  listAllEvents: vi.fn(async () => fixtures.events),
+  listAllMedia: vi.fn(async () => []),
+  getVisibleMediaByFilename: vi.fn(async () => fixtures.media),
 }));
 
 vi.mock("./person.js", () => ({
-  listPersons: vi.fn(async () => fixtures.persons),
+  listPersons: loaderMocks.listPersons,
   getPersonById: vi.fn(async (_db, id: number) => fixtures.persons.find((person) => person.id === id)),
 }));
-vi.mock("./union.js", () => ({ listUnions: vi.fn(async () => fixtures.unions) }));
-vi.mock("./filiation.js", () => ({ listFiliations: vi.fn(async () => fixtures.filiations) }));
-vi.mock("./event.js", () => ({ listAllEvents: vi.fn(async () => fixtures.events) }));
-vi.mock("./media.js", () => ({ listAllMedia: vi.fn(async () => []) }));
+vi.mock("./union.js", () => ({ listUnions: loaderMocks.listUnions }));
+vi.mock("./filiation.js", () => ({ listFiliations: loaderMocks.listFiliations }));
+vi.mock("./event.js", () => ({ listAllEvents: loaderMocks.listAllEvents }));
+vi.mock("./media.js", () => ({
+  listAllMedia: loaderMocks.listAllMedia,
+  getVisibleMediaByFilename: loaderMocks.getVisibleMediaByFilename,
+}));
 vi.mock("./anniversary.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./anniversary.js")>();
   return {
@@ -39,12 +63,18 @@ vi.mock("./anniversary.js", async (importOriginal) => {
 });
 
 import {
+  configureWebPrivacyViewCache,
   getAncestorIdsForWeb,
   getComparativeTimelineForWeb,
   getDescendantIdsForWeb,
   getFamilyAnniversariesForWeb,
   getFamilyTreeForWeb,
+  getMediaForWebByFilename,
+  getPersonForWeb,
+  getPersonMediaForWeb,
+  getPersonTimelineForWeb,
   getUpcomingFamilyAnniversariesForWeb,
+  resetWebPrivacyViewCacheForTests,
 } from "./web-api.js";
 
 const publicPerson = (id: number, firstName: string): Person => ({
@@ -60,10 +90,16 @@ const publicPerson = (id: number, firstName: string): Person => ({
 });
 
 beforeEach(() => {
+  vi.clearAllMocks();
+  resetWebPrivacyViewCacheForTests();
   fixtures.persons = [];
   fixtures.unions = [];
   fixtures.filiations = [];
   fixtures.events = [];
+});
+
+afterEach(() => {
+  resetWebPrivacyViewCacheForTests();
 });
 
 function hiddenBridgeFamily() {
@@ -164,5 +200,58 @@ describe("web-api comparative timeline privacy boundary", () => {
     expect(rows[0]!.events.map(({ identity }) => identity)).not.toContain("union:20");
     expect(JSON.stringify(rows)).not.toContain("2000-06-15");
     expect(JSON.stringify(rows)).not.toContain('"personIds":[1,2]');
+  });
+});
+
+describe("web-api direct media lookup & per-request privacyView memoization", () => {
+  it("delegates getMediaForWebByFilename directly without running privacyView loaders", async () => {
+    const result = await getMediaForWebByFilename("photo.jpg");
+    expect(result).toEqual(fixtures.media);
+    expect(loaderMocks.getVisibleMediaByFilename).toHaveBeenCalledWith(expect.anything(), "photo.jpg", "public");
+    expect(loaderMocks.listPersons).not.toHaveBeenCalled();
+    expect(loaderMocks.listUnions).not.toHaveBeenCalled();
+    expect(loaderMocks.listFiliations).not.toHaveBeenCalled();
+    expect(loaderMocks.listAllEvents).not.toHaveBeenCalled();
+    expect(loaderMocks.listAllMedia).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates privacyView within one request scope without leaking across requests", async () => {
+    const storage = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+    configureWebPrivacyViewCache((fn) => {
+      return ((...args: Parameters<typeof fn>) => {
+        const store = storage.getStore();
+        if (!store) return fn(...args);
+        const key = JSON.stringify(args);
+        if (!store.has(key)) {
+          store.set(key, fn(...args));
+        }
+        return store.get(key)!;
+      }) as typeof fn;
+    });
+
+    fixtures.persons = [publicPerson(1, "Ada")];
+    const req1 = await storage.run(new Map(), async () => {
+      const [person, timeline, medias, tree] = await Promise.all([
+        getPersonForWeb(1),
+        getPersonTimelineForWeb(1),
+        getPersonMediaForWeb(1),
+        getFamilyTreeForWeb(1),
+      ]);
+      const repeated = await getPersonForWeb(1);
+      return { person, timeline, medias, tree, repeated };
+    });
+
+    expect(req1.person.firstName).toBe("Ada");
+    expect(req1.repeated.firstName).toBe("Ada");
+    expect(loaderMocks.listPersons).toHaveBeenCalledTimes(1);
+    expect(loaderMocks.listUnions).toHaveBeenCalledTimes(1);
+    expect(loaderMocks.listFiliations).toHaveBeenCalledTimes(1);
+    expect(loaderMocks.listAllEvents).toHaveBeenCalledTimes(1);
+    expect(loaderMocks.listAllMedia).toHaveBeenCalledTimes(1);
+
+    fixtures.persons = [publicPerson(1, "Grace")];
+    const req2Person = await storage.run(new Map(), () => getPersonForWeb(1));
+    expect(req2Person.firstName).toBe("Grace");
+    expect(loaderMocks.listPersons).toHaveBeenCalledTimes(2);
   });
 });

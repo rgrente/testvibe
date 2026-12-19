@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { Database } from "@testvibe/db";
 import { createTestDb, genealogyState } from "./test-utils.js";
 import { createPerson } from "./person.js";
@@ -169,5 +169,74 @@ describe("Union CRUD", () => {
       startDate: "1954-06",
       endDate: "1954-05",
     })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("charge les unions et partenaires en <= 2 requêtes SELECT (1 si vide) et batche assertPersonsExist", async () => {
+    const client = (db as unknown as {
+      $client: {
+        execute: (stmt: unknown, ...rest: unknown[]) => Promise<unknown>;
+        transaction: (...args: unknown[]) => Promise<{ execute: (stmt: unknown, ...rest: unknown[]) => Promise<unknown> }>;
+      };
+    }).$client;
+    const queries: string[] = [];
+    const recordQuery = (stmt: unknown) => {
+      const text = typeof stmt === "string"
+        ? stmt
+        : typeof stmt === "object" && stmt !== null && "sql" in stmt
+          ? String((stmt as { sql: unknown }).sql)
+          : "";
+      if (/^\s*select\b/i.test(text)) queries.push(text);
+    };
+    const originalExecute = client.execute.bind(client);
+    const originalTransaction = client.transaction.bind(client);
+    const executeSpy = vi.spyOn(client, "execute").mockImplementation((stmt: unknown, ...rest: unknown[]) => {
+      recordQuery(stmt);
+      return originalExecute(stmt, ...rest);
+    });
+    const txSpy = vi.spyOn(client, "transaction").mockImplementation(async (...args: unknown[]) => {
+      const tx = await originalTransaction(...args);
+      const origTxExec = tx.execute.bind(tx);
+      tx.execute = (stmt: unknown, ...rest: unknown[]) => {
+        recordQuery(stmt);
+        return origTxExec(stmt, ...rest);
+      };
+      return tx;
+    });
+
+    try {
+      queries.length = 0;
+      await expect(listUnions(db)).resolves.toEqual([]);
+      expect(queries).toHaveLength(1);
+
+      const persons = [];
+      for (let i = 0; i < 6; i += 1) {
+        persons.push(await createPerson(db, { firstName: `P${i}`, lastName: "Batch" }));
+      }
+      const expectedIds = new Map<number, number[]>();
+      for (let i = 0; i < 55; i += 1) {
+        const a = persons[i % persons.length]!.id;
+        const b = persons[(i + 1) % persons.length]!.id;
+        const created = await createUnion(db, { type: "mariage", personIds: [a, b] });
+        expectedIds.set(created.id, [a, b].sort((x, y) => x - y));
+      }
+
+      queries.length = 0;
+      const all = await listUnions(db);
+      expect(all).toHaveLength(55);
+      expect(queries.length).toBeLessThanOrEqual(2);
+      for (const union of all) {
+        expect([...union.personIds].sort((x, y) => x - y)).toEqual(expectedIds.get(union.id));
+      }
+
+      queries.length = 0;
+      await expect(
+        createUnion(db, { personIds: [persons[0]!.id, 99999, persons[1]!.id, 88888] }),
+      ).rejects.toThrow("99999");
+      const personSelects = queries.filter((sqlText) => /from\s+["`]?person["`]?/i.test(sqlText));
+      expect(personSelects).toHaveLength(1);
+    } finally {
+      executeSpy.mockRestore();
+      txSpy.mockRestore();
+    }
   });
 });

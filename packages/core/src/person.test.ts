@@ -86,9 +86,11 @@ describe("Person CRUD", () => {
       .rejects.toBeInstanceOf(ValidationError);
   });
 
-  it("rend publique par défaut une Person sans visibilité explicite", async () => {
+  it("rend publique par défaut une Person sans visibilité explicite et préserve null explicite", async () => {
     const created = await createPerson(db, { firstName: "Publique", lastName: "Défaut" });
     expect(created.visibility).toBe("public");
+    const automatic = await createPerson(db, { firstName: "Auto", lastName: "Null", visibility: null });
+    expect(automatic.visibility).toBeNull();
   });
 
   it("supprime une Person existante", async () => {
