@@ -1,8 +1,12 @@
 import "@/lib/web-privacy-cache";
 import { getMapLocationsForWeb, listAllPersonsForWeb, getAncestorIdsForWeb, getDescendantIdsForWeb } from "@testvibe/core";
+import type { Metadata } from "next";
 import CarteClient from "./CarteClient";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Carte familiale",
+};
 
 interface CartePageProps {
   searchParams: Promise<{
@@ -36,7 +40,7 @@ export default async function CartePage({ searchParams }: CartePageProps) {
   }
 
   return (
-    <main className="page-container py-8">
+    <main id="main-content" className="page-container py-8">
       <h1 className="mb-6 text-2xl font-bold text-slate-900">
         Carte familiale
       </h1>

@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireAdminMutation, requireAdminSession, SESSION_COOKIE_NAME } from "@/lib/session";
 import { adminRevokeSession } from "@testvibe/core";
+
+export const metadata: Metadata = {
+  title: "Mode édition",
+};
 
 async function logoutAction() {
   "use server";

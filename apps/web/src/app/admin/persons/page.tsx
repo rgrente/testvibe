@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireAdminMutation } from "@/lib/session";
+import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { DEATH_BEFORE_BIRTH_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
@@ -138,7 +139,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
   const persons = await core.adminListPersons();
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main id="main-content" className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="mb-6 text-2xl font-bold text-slate-900">Personnes</h1>
 
       {/* Formulaire de création */}
@@ -288,7 +289,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
                       <span className={visBadge.className}>{visBadge.label}</span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex shrink-0 gap-3">
                     <Link
                       href={`/admin/persons/${p.id}/edit`}
                       className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50 sm:text-sm"
@@ -297,12 +298,12 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
                     </Link>
                     <form action={deletePersonAction}>
                       <input type="hidden" name="id" value={p.id} />
-                      <button
-                        type="submit"
-                        className="inline-flex min-h-11 items-center justify-center rounded-sm border border-red-200 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 sm:text-sm"
-                      >
-                        Supprimer
-                      </button>
+                      <ConfirmDeleteDialog
+                        triggerAriaLabel={`Supprimer ${p.firstName} ${p.lastName}`}
+                        title="Supprimer cette personne ?"
+                        entityName={`${p.firstName} ${p.lastName}`}
+                        description="Cette action supprime définitivement la fiche ainsi que ses unions, filiations, événements et médias liés."
+                      />
                     </form>
                   </div>
                 </li>

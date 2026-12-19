@@ -11,6 +11,7 @@ import PlaceAutocomplete from "@/components/PlaceAutocomplete";
 import type { UnionType } from "@testvibe/core";
 import UnionPersonSearch from "@/components/UnionPersonSearch";
 import { requireAdminMutation } from "@/lib/session";
+import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { END_BEFORE_START_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
@@ -81,7 +82,7 @@ export default async function UnionsPage({ searchParams }: UnionsPageProps) {
   const [unions, persons] = await Promise.all([adminListUnions(), adminListPersons()]);
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main id="main-content" className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="mb-6 text-2xl font-bold text-slate-900">Unions</h1>
 
       {/* Formulaire de création */}
@@ -97,7 +98,7 @@ export default async function UnionsPage({ searchParams }: UnionsPageProps) {
         <form action={createUnionAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label htmlFor="type" className="mb-1 block text-sm font-medium text-slate-700">Type d&apos;union</label>
-            <select id="type" name="type" defaultValue="libre" className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
+            <select id="type" name="type" defaultValue="libre" className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm">
               <option value="mariage">Mariage</option>
               <option value="pacs">Pacs</option>
               <option value="libre">Union libre</option>
@@ -128,7 +129,7 @@ export default async function UnionsPage({ searchParams }: UnionsPageProps) {
           <div>
             <button
               type="submit"
-              className="rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              className="inline-flex min-h-11 items-center justify-center rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
             >
               Créer
             </button>
@@ -140,41 +141,43 @@ export default async function UnionsPage({ searchParams }: UnionsPageProps) {
       <section>
         <h2 className="mb-4 font-semibold text-slate-800">Unions existantes ({unions.length})</h2>
         {unions.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucune union enregistrée.</p>
+          <p className="text-sm text-slate-600">Aucune union enregistrée.</p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             {unions.map((u) => {
+              const typeLabel = u.type === "mariage" ? "Mariage" : u.type === "pacs" ? "Pacs" : "Union libre";
               const partners = u.personIds
                 .map((pid) => {
                   const p = persons.find((x) => x.id === pid);
                   return p ? `${p.firstName} ${p.lastName}` : `#${pid}`;
                 })
                 .join(", ");
+              const entityName = `${typeLabel} — ${partners}`;
               return (
-                <li key={u.id} className="flex items-center justify-between px-4 py-3">
+                <li key={u.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <span className="font-medium text-slate-900">{u.type === "mariage" ? "Mariage" : u.type === "pacs" ? "Pacs" : "Union libre"} #{u.id}</span>
-                    <span className="ml-2 text-sm text-slate-500">
+                    <span className="font-medium text-slate-900">{typeLabel} #{u.id}</span>
+                    <span className="ml-2 text-sm text-slate-600">
                       {partners}
                       {u.startDate ? ` (depuis ${u.startDate})` : ""}
                       {u.place ? ` — ${u.place}` : ""}
                     </span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex shrink-0 gap-3">
                     <Link
                       href={`/admin/unions/${u.id}/edit`}
-                      className="rounded-sm border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50"
+                      className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50 sm:text-sm"
                     >
                       Modifier
                     </Link>
                     <form action={deleteUnionAction}>
                       <input type="hidden" name="id" value={u.id} />
-                      <button
-                        type="submit"
-                        className="rounded-sm border border-red-200 px-3 py-1 text-xs text-red-600 hover:bg-red-50"
-                      >
-                        Supprimer
-                      </button>
+                      <ConfirmDeleteDialog
+                        triggerAriaLabel={`Supprimer ${entityName}`}
+                        title="Supprimer cette union ?"
+                        entityName={entityName}
+                        description="L’union et ses métadonnées seront supprimées. Les fiches des deux personnes sont conservées."
+                      />
                     </form>
                   </div>
                 </li>
@@ -184,8 +187,8 @@ export default async function UnionsPage({ searchParams }: UnionsPageProps) {
         )}
       </section>
 
-      <p className="mt-8 text-sm text-slate-500">
-        <Link href="/admin" className="underline hover:text-slate-800">
+      <p className="mt-8 text-sm text-slate-600">
+        <Link href="/admin" className="inline-flex min-h-11 items-center underline hover:text-slate-900">
           ← Retour au mode édition
         </Link>
       </p>

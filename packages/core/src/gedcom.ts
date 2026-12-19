@@ -1025,10 +1025,9 @@ export async function exportGedcom(
     const keptIds = new Set(persons.map((p) => p.id));
     filiations = filiations.filter((f) => keptIds.has(f.parentId) && keptIds.has(f.childId));
     events = events.filter((e) => keptIds.has(e.personId));
-    const remainingParentIds = new Set(filiations.map((f) => f.parentId));
     unions = unions
       .map((u) => ({ ...u, personIds: u.personIds.filter((id) => keptIds.has(id)) }))
-      .filter((u) => u.personIds.length >= 2 || (u.personIds.length === 1 && remainingParentIds.has(u.personIds[0])));
+      .filter((u) => u.personIds.length >= 2);
   }
 
   const personById = new Map(persons.map((p) => [p.id, p]));

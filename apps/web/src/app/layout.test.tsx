@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { version } from "../../../../package.json";
 import AdminLayout from "./admin/layout";
-import RootLayout from "./layout";
+import RootLayout, { metadata, viewport } from "./layout";
 
 vi.mock("@/lib/session", () => ({
   SESSION_COOKIE_NAME: "admin_session",
@@ -28,7 +28,7 @@ describe("RootLayout", () => {
     const mobileGridSlot = document.querySelector("body > [data-mobile-grid-slot]");
 
     expect(header).not.toBeNull();
-    expect(header?.querySelector(':scope > a[href="/"]')?.textContent).toContain("Genealogie");
+    expect(header?.querySelector(':scope > a[href="/"]')?.textContent).toContain("Généalogie");
     expect(document.querySelector('nav[aria-label="Navigation mobile"]')?.nextElementSibling).toBe(
       mobileGridSlot,
     );
@@ -38,6 +38,18 @@ describe("RootLayout", () => {
     expect(header?.classList.contains("md:flex")).toBe(true);
     expect(document.documentElement.classList.contains("overflow-x-clip")).toBe(true);
     expect(document.body.classList.contains("min-w-0")).toBe(true);
+  });
+
+  it("expose les métadonnées françaises et le viewport cover", () => {
+    expect(metadata.title).toEqual({
+      default: "Arbre généalogique · Généalogie",
+      template: "%s · Généalogie",
+    });
+    expect(viewport).toEqual({
+      width: "device-width",
+      initialScale: 1,
+      viewportFit: "cover",
+    });
   });
 
   it("propose la Timeline dans la navigation principale", () => {
@@ -62,7 +74,7 @@ describe("RootLayout", () => {
     const siteLink = document.querySelector('header a[href="/"]');
     const navigationLinks = Array.from(document.querySelectorAll("header nav a"));
 
-    expect(siteLink?.textContent).toBe("Genealogie");
+    expect(siteLink?.textContent).toBe("Généalogie");
     expect(navigationLinks.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["Arbre", "/"],
       ["Timeline", "/timeline"],
@@ -104,12 +116,16 @@ describe("RootLayout", () => {
     const mobileGridSlot = document.querySelector("body > [data-mobile-grid-slot]");
 
     expect(bodyChildren.map((element) => element.tagName)).toEqual([
+      "A",
       "HEADER",
       "NAV",
       "DIV",
       "MAIN",
       "FOOTER",
     ]);
+    expect(bodyChildren[0]?.getAttribute("href")).toBe("#main-content");
+    expect(bodyChildren[0]?.textContent).toBe("Aller au contenu principal");
+    expect(bodyChildren[0]?.classList.contains("fixed")).toBe(true);
     expect(mobileGridSlot?.classList.contains("h-0")).toBe(true);
     expect(mobileGridSlot?.classList.contains("md:hidden")).toBe(true);
     expect(mobileGridSlot?.nextElementSibling?.tagName).toBe("MAIN");
@@ -145,9 +161,10 @@ describe("RootLayout", () => {
     const bodyChildren = Array.from(document.body.children).filter(
       (element) => element.tagName !== "SCRIPT",
     );
-    const adminLayout = bodyChildren[3];
+    const adminLayout = bodyChildren[4];
 
     expect(bodyChildren.map((element) => element.tagName)).toEqual([
+      "A",
       "HEADER",
       "NAV",
       "DIV",

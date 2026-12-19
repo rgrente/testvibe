@@ -40,13 +40,14 @@ export default function CarteClient({
     setSelectedPersonIds(branchPersonIds);
   }, [branchPersonIds]);
 
-  const pushFilters = (
+  const buildParams = (
     person: number | null,
     branch: string,
     from: string,
     to: string,
   ) => {
-    const params = new URLSearchParams(searchParams.toString());
+    const base = typeof window !== "undefined" ? window.location.search : searchParams.toString();
+    const params = new URLSearchParams(base);
     if (person) params.set("person", String(person));
     else params.delete("person");
     if (branch && branch !== "none") params.set("branche", branch);
@@ -55,7 +56,23 @@ export default function CarteClient({
     else params.delete("from");
     if (to) params.set("to", to);
     else params.delete("to");
-    router.push(`${routePath}?${params.toString()}`, { scroll: false });
+    return params;
+  };
+
+  const syncUrlShallow = (
+    person: number | null,
+    branch: string,
+    from: string,
+    to: string,
+  ) => {
+    const params = buildParams(person, branch, from, to);
+    const query = params.toString();
+    const nextUrl = query ? `${routePath}?${query}` : routePath;
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", nextUrl);
+    } else {
+      router.replace(nextUrl, { scroll: false });
+    }
   };
 
   // Navigate so the server resolves the selected branch
@@ -64,17 +81,11 @@ export default function CarteClient({
     branch: "none" | "ancestors" | "descendants",
   ) => {
     if (branch !== "none" && person) {
-      // Include the branch param to trigger server-side resolution
-      const params = new URLSearchParams(searchParams.toString());
-      params.set("person", String(person));
-      params.set("branche", branch);
-      if (dateFrom) params.set("from", dateFrom); else params.delete("from");
-      if (dateTo) params.set("to", dateTo); else params.delete("to");
+      const params = buildParams(person, branch, dateFrom, dateTo);
       router.push(`${routePath}?${params.toString()}`);
     } else {
-      // Clear branch filter client-side
       setSelectedPersonIds([]);
-      pushFilters(person, "none", dateFrom, dateTo);
+      syncUrlShallow(person, "none", dateFrom, dateTo);
     }
   };
 
@@ -87,15 +98,23 @@ export default function CarteClient({
       branchMode={branchMode}
       onDateFromChange={(v) => {
         setDateFrom(v);
-        pushFilters(selectedPersonId, branchMode, v, dateTo);
+        syncUrlShallow(selectedPersonId, branchMode, v, dateTo);
       }}
       onDateToChange={(v) => {
         setDateTo(v);
-        pushFilters(selectedPersonId, branchMode, dateFrom, v);
+        syncUrlShallow(selectedPersonId, branchMode, dateFrom, v);
       }}
       onBranchModeChange={(v) => {
         setBranchMode(v);
         loadBranch(selectedPersonId, v);
+      }}
+      onResetFilters={() => {
+        setDateFrom("");
+        setDateTo("");
+        setBranchMode("none");
+        setSelectedPersonId(null);
+        setSelectedPersonIds([]);
+        syncUrlShallow(null, "none", "", "");
       }}
       allPersons={allPersons}
       selectedPersonId={selectedPersonId}
@@ -103,7 +122,7 @@ export default function CarteClient({
         setSelectedPersonId(id);
         if (!id) loadBranch(null, "none");
         else if (branchMode !== "none") loadBranch(id, branchMode);
-        else pushFilters(id, branchMode, dateFrom, dateTo);
+        else syncUrlShallow(id, branchMode, dateFrom, dateTo);
       }}
     />
   );

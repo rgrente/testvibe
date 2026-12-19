@@ -1,14 +1,18 @@
 import "@/lib/web-privacy-cache";
 import { getFamilyStatisticsForWeb, type FamilyStatistics, type RankedStatistic } from "@testvibe/core";
+import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Statistiques familiales",
+};
 
 function Ranking({ title, items }: { title: string; items: RankedStatistic[] }) {
   return (
     <section className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-white p-5 shadow-[var(--shadow-subtle)]">
       <h2 className="text-sm font-semibold text-[var(--color-ink)]">{title}</h2>
       {items.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-500">Aucune donnée disponible</p>
+        <p className="mt-4 text-sm text-slate-600">Aucune donnée disponible</p>
       ) : (
         <ol className="mt-4 space-y-3">
           {items.map((item, index) => (
@@ -29,16 +33,20 @@ function plural(count: number, singular: string, pluralForm: string): string {
 
 export function StatisticsView({ statistics }: { statistics: FamilyStatistics }) {
   const { totals } = statistics;
+  const maxBucketCount = Math.max(
+    1,
+    ...statistics.agePyramid.map((bucket) => bucket.women + bucket.men + bucket.other),
+  );
 
   return (
-    <main className="page-container py-6 sm:py-8">
+    <main id="main-content" className="page-container py-6 sm:py-8">
       <h1 className="text-xl font-bold text-[var(--color-ink)] sm:text-2xl">Statistiques familiales</h1>
       <p className="family-tree-mono mt-1 text-[10.5px] text-[var(--color-muted)]">Vue d’ensemble de votre arbre familial.</p>
 
       {totals.persons === 0 ? (
         <section className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
           <h2 className="text-xl font-semibold text-slate-800">Aucune donnée familiale</h2>
-          <p className="mt-2 text-slate-500">Ajoutez des personnes pour découvrir les statistiques de votre famille.</p>
+          <p className="mt-2 text-slate-600">Ajoutez des personnes pour découvrir les statistiques de votre famille.</p>
         </section>
       ) : (
         <>
@@ -66,21 +74,23 @@ export function StatisticsView({ statistics }: { statistics: FamilyStatistics })
           <section aria-labelledby="age-pyramid-heading" className="mt-6 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-white p-5 shadow-[var(--shadow-subtle)]">
             <h2 id="age-pyramid-heading" className="text-sm font-semibold text-[var(--color-ink)]">Pyramide des âges</h2>
             {statistics.agePyramid.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-500">Aucune donnée disponible</p>
+              <p className="mt-4 text-sm text-slate-600">Aucune donnée disponible</p>
             ) : (
               <ul className="mt-5 space-y-4">
                 {statistics.agePyramid.map((bucket) => {
                   const count = bucket.women + bucket.men + bucket.other;
+                  const widthPercent = count === 0 ? 0 : Math.max(6, Math.round((count / maxBucketCount) * 100));
                   return (
                     <li key={bucket.decade}>
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <strong className="text-slate-800">{bucket.decade}–{bucket.decade + 9} ans</strong>
-                        <span className="text-sm text-slate-500">
-                          {plural(bucket.women, "femme", "femmes")} · {plural(bucket.men, "homme", "hommes")} · {bucket.other} autre
+                        <span className="text-sm text-slate-600">
+                          {plural(bucket.women, "femme", "femmes")} · {plural(bucket.men, "homme", "hommes")}
+                          {bucket.other > 0 ? ` · ${plural(bucket.other, "autre", "autres")}` : ""}
                         </span>
                       </div>
                       <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100" aria-label={`${count} personnes`}>
-                        <div className="h-full rounded-full bg-[var(--color-accent)]" style={{ width: `${Math.max(8, count * 12)}%` }} />
+                        <div className="h-full rounded-full bg-[var(--color-accent)]" style={{ width: `${widthPercent}%` }} />
                       </div>
                     </li>
                   );

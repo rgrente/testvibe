@@ -24,8 +24,8 @@ test("référence 1a — 1264×730", async ({ page }) => {
 
   await expect(page.getByTestId("family-tree-canvas-desktop")).toBeVisible();
   await expect(page.getByText("10 personnes")).toBeVisible();
-  await expectGeometry(page.getByTestId("family-tree-canvas-desktop"), { x: 0, y: 164, width: 1264, height: 600 });
-  await expectGeometry(page.getByRole("button", { name: "Ajuster l’arbre" }), { x: 161, y: 671, width: 73, height: 44 });
+  await expectGeometry(page.getByTestId("family-tree-canvas-desktop"), { x: 0, y: 190, width: 1264, height: 600 });
+  await expectGeometry(page.getByRole("button", { name: "Ajuster l’arbre" }), { x: 161, y: 697, width: 73, height: 44 });
   await expect(page).toHaveScreenshot("tree-desktop-1264x730.png");
 });
 
