@@ -1,9 +1,19 @@
-import { adminImportGedcom } from "@testvibe/core";
+import { adminImportGedcom, type Visibility } from "@testvibe/core";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { requireAdminMutation, requireAdminSession } from "@/lib/session";
+import { GedcomImportSubmitButton } from "./GedcomImportSubmitButton";
+import { GedcomExportControls } from "./GedcomExportControls";
 
 export const dynamic = "force-dynamic";
+
+function parseLivingVisibility(raw: FormDataEntryValue | null): Visibility {
+  const value = typeof raw === "string" ? raw : "";
+  if (value === "public" || value === "family" || value === "private") {
+    return value;
+  }
+  return "family";
+}
 
 // ─── Server Actions ──────────────────────────────────────────────────────────
 
@@ -16,12 +26,13 @@ export async function importGedcomAction(formData: FormData) {
     redirect("/admin/gedcom?error=fichier_manquant");
   }
 
+  const livingVisibility = parseLivingVisibility(formData.get("livingVisibility"));
+
   try {
     const text = await file!.text();
-    await adminImportGedcom(text);
+    await adminImportGedcom(text, { livingVisibility });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
-    // Encode le message d'erreur dans la query string (tronqué pour sécurité)
     const encoded = encodeURIComponent(message.slice(0, 200));
     redirect(`/admin/gedcom?error=import_echoue&detail=${encoded}`);
   }
@@ -40,9 +51,12 @@ interface SearchParamsType {
 export function GedcomView(params: SearchParamsType) {
   return (
     <main data-testid="gedcom-page" className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold text-[var(--color-ink)] sm:text-2xl">Import / Export GEDCOM</h1>
-        <Link href="/admin" className="text-sm text-slate-500 hover:text-slate-800 underline">
+        <Link
+          href="/admin"
+          className="inline-flex min-h-11 items-center text-sm text-slate-600 underline hover:text-slate-900"
+        >
           ← Mode édition
         </Link>
       </div>
@@ -64,19 +78,42 @@ export function GedcomView(params: SearchParamsType) {
       )}
 
       {params.success === "import" && (
-        <div role="status" className="mb-4 rounded-[var(--radius-md)] border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-800">
+        <div role="status" className="mb-4 rounded-[var(--radius-md)] border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
           Import GEDCOM réussi. Les données ont été ajoutées à la base.
         </div>
       )}
 
-      {/* Import */}
+      {/* Import — préserve exactement les 39 px supérieurs (pixel-diff 1e gedcom.png) */}
       <section aria-label="Importer un fichier GEDCOM" className="mb-5 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-white p-5 shadow-[var(--shadow-subtle)]">
         <h2 id="gedcom-import-heading" className="mb-4 w-fit text-[var(--color-ink)]" style={{ fontSize: "14px", fontWeight: 700, lineHeight: "normal" }}>Import GEDCOM</h2>
-        <p className="mb-4 text-sm text-slate-600">
-          Sélectionnez un fichier <code className="rounded-sm bg-slate-100 px-1 py-0.5 text-xs">.ged</code>{" "}
-          au format GEDCOM 5.5.1. L&apos;import est atomique : en cas d&apos;erreur, aucune donnée
-          existante ne sera modifiée.
-        </p>
+
+        <div className="mb-4 rounded-[var(--radius-md)] border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <p className="font-semibold">À vérifier avant d’importer un fichier .ged</p>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs sm:text-sm">
+            <li>
+              <strong>Ajout sans fusion automatique</strong> : les personnes, unions, filiations et
+              événements du fichier seront <strong>ajoutés</strong> à la base actuelle (importer deux
+              fois le même arbre crée des doublons).
+            </li>
+            <li>
+              <strong>Aucun fichier média importé</strong> : les photos et PDF ne sont pas pris en
+              charge par l’import GEDCOM. Pour sauvegarder ou restaurer la base complète avec ses
+              médias, utilisez la page{" "}
+              <Link
+                href="/admin/backup"
+                className="inline-flex min-h-6 items-center font-medium underline hover:text-amber-900"
+              >
+                Sauvegarde complète
+              </Link>
+              .
+            </li>
+            <li>
+              <strong>Import atomique</strong> : si le fichier .ged contient une erreur bloquante,
+              aucune donnée existante n’est modifiée.
+            </li>
+          </ul>
+        </div>
+
         <form action={importGedcomAction} className="flex flex-col gap-4">
           <input
             aria-label="Fichier GEDCOM 5.5.1"
@@ -84,15 +121,35 @@ export function GedcomView(params: SearchParamsType) {
             name="gedcom"
             accept=".ged,.gedcom"
             required
-            className="block min-h-11 w-full text-sm text-slate-600 file:mr-4 file:cursor-pointer file:rounded-sm file:border file:border-slate-200 file:bg-white file:px-4 file:py-2 file:text-sm file:text-slate-700 hover:file:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            className="block min-h-11 w-full text-sm text-slate-600 file:mr-4 file:min-h-11 file:cursor-pointer file:rounded-sm file:border file:border-slate-200 file:bg-white file:px-4 file:py-2 file:text-sm file:text-slate-700 hover:file:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
           />
+
           <div>
-            <button
-              type="submit"
-              className="min-h-11 rounded-[var(--radius-md)] bg-[var(--color-ink)] px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
+            <label
+              htmlFor="gedcom-living-visibility"
+              className="mb-1 block text-sm font-medium text-slate-800"
             >
-              Importer
-            </button>
+              Visibilité par défaut des personnes vivantes (ou sans dates) importées
+            </label>
+            <select
+              id="gedcom-living-visibility"
+              name="livingVisibility"
+              defaultValue="family"
+              aria-describedby="gedcom-living-visibility-hint"
+              className="block min-h-11 w-full rounded-[var(--radius-md)] border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 sm:max-w-md sm:text-sm"
+            >
+              <option value="family">Famille — masqué en consultation publique (recommandé)</option>
+              <option value="private">Privé — masqué (administration uniquement)</option>
+              <option value="public">Public — visible sur le site public</option>
+            </select>
+            <p id="gedcom-living-visibility-hint" className="mt-1 text-xs text-slate-600">
+              Les personnes décédées (balise DEAT ou naissance ≥ 120 ans) sont importées avec la
+              visibilité « Public ».
+            </p>
+          </div>
+
+          <div>
+            <GedcomImportSubmitButton />
           </div>
         </form>
       </section>
@@ -100,16 +157,7 @@ export function GedcomView(params: SearchParamsType) {
       {/* Export */}
       <section aria-labelledby="gedcom-export-heading" className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-white p-5 shadow-[var(--shadow-subtle)] sm:p-6">
         <h2 id="gedcom-export-heading" className="mb-4 text-lg font-semibold text-slate-800">Exporter en GEDCOM</h2>
-        <p className="mb-4 text-sm text-slate-600">
-          Téléchargez l&apos;intégralité des données (personnes, unions, filiations) au format GEDCOM
-          5.5.1.
-        </p>
-        <Link
-          href="/admin/gedcom/export"
-          className="inline-flex min-h-11 items-center rounded-[var(--radius-md)] bg-[var(--color-ink)] px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
-        >
-          Télécharger le fichier .ged
-        </Link>
+        <GedcomExportControls />
       </section>
     </main>
   );

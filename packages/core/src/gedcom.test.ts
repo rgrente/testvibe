@@ -569,3 +569,393 @@ describe("GEDCOM naissance/décès : auto-sync + PLAC aller-retour", () => {
     expect(roundTrip).toMatchObject({ eventDate: null, place: "Rome, Italie" });
   });
 });
+
+describe("GEDCOM 5.5.1 fidélité multi-unions, PEDI, dates approximatives, CONT et confidentialité", () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  it("apparie chaque CHIL au couple exact lors de remariages sans fuite entre unions", async () => {
+    const remarriage = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME ParentA /MARTIN/
+1 SEX M
+1 DEAT Y
+0 @I2@ INDI
+1 NAME PartnerB /DUPONT/
+1 SEX F
+1 DEAT Y
+0 @I3@ INDI
+1 NAME PartnerC /BERNARD/
+1 SEX F
+1 DEAT Y
+0 @I4@ INDI
+1 NAME Child1 /MARTIN/
+1 SEX F
+0 @I5@ INDI
+1 NAME Child2 /MARTIN/
+1 SEX M
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 MARR
+2 DATE 10 JUN 1950
+2 PLAC Paris
+1 CHIL @I4@
+0 @F2@ FAM
+1 HUSB @I1@
+1 WIFE @I3@
+1 MARR
+2 DATE 20 MAY 1965
+2 PLAC Lyon
+1 CHIL @I5@
+0 TRLR
+`;
+    await importGedcom(db, remarriage);
+    const exported = await exportGedcom(db);
+
+    const fam1Block = exported.match(/0 @F1@ FAM[\s\S]*?(?=0 @F2@ FAM)/)?.[0] ?? "";
+    const fam2Block = exported.match(/0 @F2@ FAM[\s\S]*?(?=0 TRLR)/)?.[0] ?? "";
+    expect(fam1Block).toContain("1 CHIL @I4@");
+    expect(fam1Block).not.toContain("1 CHIL @I5@");
+    expect(fam2Block).toContain("1 CHIL @I5@");
+    expect(fam2Block).not.toContain("1 CHIL @I4@");
+
+    const db2 = await createTestDb();
+    await importGedcom(db2, exported);
+    const persons = await listPersons(db2);
+    const filiations = await listFiliations(db2);
+    const byName = (first: string) => persons.find((p) => p.firstName === first)!;
+    const child1Parents = filiations
+      .filter((f) => f.childId === byName("Child1").id)
+      .map((f) => f.parentId)
+      .sort((a, b) => a - b);
+    const child2Parents = filiations
+      .filter((f) => f.childId === byName("Child2").id)
+      .map((f) => f.parentId)
+      .sort((a, b) => a - b);
+    expect(child1Parents).toEqual([byName("ParentA").id, byName("PartnerB").id].sort((a, b) => a - b));
+    expect(child2Parents).toEqual([byName("ParentA").id, byName("PartnerC").id].sort((a, b) => a - b));
+    expect(filiations).toHaveLength(4);
+  });
+
+  it("exporte et réimporte une filiation monoparentale sans créer de fausse union", async () => {
+    const parent = await createPerson(db, { firstName: "Claire", lastName: "SOLO", gender: "F" });
+    const child = await createPerson(db, { firstName: "Léo", lastName: "SOLO", gender: "M" });
+    const { createFiliation } = await import("./filiation.js");
+    await createFiliation(db, { parentId: parent.id, childId: child.id, role: "biologique" });
+
+    const exported = await exportGedcom(db);
+    expect(exported).toContain("0 @F1@ FAM\n1 WIFE @I1@\n1 CHIL @I2@");
+    expect(exported).not.toContain("1 MARR");
+    expect(exported).not.toContain("1 EVEN");
+
+    const db2 = await createTestDb();
+    await importGedcom(db2, exported);
+    expect(await listUnions(db2)).toHaveLength(0);
+    expect(await listFiliations(db2)).toHaveLength(1);
+    expect((await listFiliations(db2))[0]?.role).toBe("biologique");
+  });
+
+  it("conserve les rôles adopte et beau-parent via 2 PEDI (uniformes, distincts et FAMC)", async () => {
+    const pediGedcom = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Henri /MARTIN/
+1 SEX M
+0 @I2@ INDI
+1 NAME Claire /DUPONT/
+1 SEX F
+0 @I3@ INDI
+1 NAME Marc /BERNARD/
+1 SEX M
+0 @I4@ INDI
+1 NAME Nino /MARTIN/
+1 SEX M
+0 @I5@ INDI
+1 NAME Eva /BERNARD/
+1 SEX F
+1 FAMC @F3@
+2 PEDI foster
+0 @I6@ INDI
+1 NAME Léa /MARTIN/
+1 SEX F
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 MARR
+2 DATE 1990
+1 CHIL @I6@
+0 @F2@ FAM
+1 HUSB @I1@
+1 WIFE @I3@
+1 MARR
+2 DATE 2000
+1 CHIL @I4@
+2 PEDI adopted
+1 CHIL @I6@
+2 _HUSB_PEDI birth
+2 _WIFE_PEDI step
+0 @F3@ FAM
+1 HUSB @I3@
+1 CHIL @I5@
+0 TRLR
+`;
+    await importGedcom(db, pediGedcom);
+    const persons = await listPersons(db);
+    const byFirst = (name: string) => persons.find((p) => p.firstName === name)!;
+    const filiations = await listFiliations(db);
+    const roleOf = (parent: string, child: string) =>
+      filiations.find((f) => f.parentId === byFirst(parent).id && f.childId === byFirst(child).id)?.role;
+
+    expect(roleOf("Henri", "Nino")).toBe("adopte");
+    expect(roleOf("Marc", "Nino")).toBe("adopte");
+    expect(roleOf("Henri", "Léa")).toBe("biologique");
+    expect(roleOf("Claire", "Léa")).toBe("biologique");
+    expect(roleOf("Marc", "Léa")).toBe("beau-parent");
+    expect(roleOf("Marc", "Eva")).toBe("beau-parent");
+
+    const exported = await exportGedcom(db);
+    expect(exported).toContain("2 PEDI adopted");
+    expect(exported).toContain("2 _HUSB_PEDI birth");
+    expect(exported).toContain("2 _WIFE_PEDI step");
+    expect(exported).toContain("2 PEDI step");
+
+    const db2 = await createTestDb();
+    await importGedcom(db2, exported);
+    const persons2 = await listPersons(db2);
+    const byFirst2 = (name: string) => persons2.find((p) => p.firstName === name)!;
+    const filiations2 = await listFiliations(db2);
+    const roleOf2 = (parent: string, child: string) =>
+      filiations2.find((f) => f.parentId === byFirst2(parent).id && f.childId === byFirst2(child).id)?.role;
+
+    expect(roleOf2("Henri", "Nino")).toBe("adopte");
+    expect(roleOf2("Henri", "Léa")).toBe("biologique");
+    expect(roleOf2("Marc", "Léa")).toBe("beau-parent");
+    expect(roleOf2("Marc", "Eva")).toBe("beau-parent");
+  });
+
+  it("gère les dates approximatives ABT/EST/CAL/BEF/AFT/BET et rejette un BET inversé", async () => {
+    const approxGed = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Jeanne /APPROX/
+1 BIRT
+2 DATE ABT 1890
+2 NOTE Acte peu lisible
+3 CONT Témoin incertain
+1 DEAT
+2 DATE BEF MAR 1912
+1 RESI
+2 DATE AFT 15 JAN 1880
+2 PLAC Nantes
+1 EVEN
+2 TYPE Recensement
+2 DATE BET 1880 AND 1885
+0 @I2@ INDI
+1 NAME Jules /ESTIME/
+1 BIRT
+2 DATE EST 1901
+0 @I3@ INDI
+1 NAME Paul /CALCULE/
+1 BIRT
+2 DATE CAL 1902
+0 TRLR
+`;
+    await importGedcom(db, approxGed);
+    const persons = await listPersons(db);
+    const jeanne = persons.find((p) => p.firstName === "Jeanne")!;
+    expect(jeanne.birthDate).toBe("1890");
+    expect(jeanne.deathDate).toBe("1912-03");
+    expect(persons.find((p) => p.firstName === "Jules")?.birthDate).toBe("1901");
+    expect(persons.find((p) => p.firstName === "Paul")?.birthDate).toBe("1902");
+
+    const jeanneEvents = (await listAllEvents(db)).filter((e) => e.personId === jeanne.id);
+    expect(jeanneEvents.find((e) => e.type === "naissance")?.description).toBe(
+      "Date approximative : vers 1890\nActe peu lisible\nTémoin incertain",
+    );
+    expect(jeanneEvents.find((e) => e.type === "décès")?.description).toBe(
+      "Date approximative : avant MAR 1912",
+    );
+    expect(jeanneEvents.find((e) => e.type === "résidence")).toMatchObject({
+      eventDate: "1880-01-15",
+      description: "Date approximative : après 15 JAN 1880",
+    });
+    expect(jeanneEvents.find((e) => e.label === "Recensement")).toMatchObject({
+      eventDate: "1880",
+      description: "Date approximative : entre 1880 et 1885",
+    });
+
+    const exported = await exportGedcom(db);
+    expect(exported).toContain("2 DATE ABT 1890\n2 NOTE Acte peu lisible\n3 CONT Témoin incertain");
+    expect(exported).toContain("2 DATE BEF MAR 1912");
+    expect(exported).toContain("2 DATE AFT 15 JAN 1880");
+    expect(exported).toContain("2 DATE BET 1880 AND 1885");
+    expect(exported).not.toContain("Date approximative : vers 1890");
+
+    // Re-import idempotent
+    const db2 = await createTestDb();
+    await importGedcom(db2, exported);
+    const birth2 = (await listAllEvents(db2)).find((e) => e.type === "naissance" && e.eventDate === "1890");
+    expect(birth2?.description).toBe("Date approximative : vers 1890\nActe peu lisible\nTémoin incertain");
+
+    // BET inversé rejeté atomiquement
+    const reversedBet = `0 HEAD
+0 @I1@ INDI
+1 NAME Bad /RANGE/
+1 BIRT
+2 DATE BET 1890 AND 1880
+0 TRLR
+`;
+    const db3 = await createTestDb();
+    await expect(importGedcom(db3, reversedBet)).rejects.toBeInstanceOf(ValidationError);
+    expect(await listPersons(db3)).toHaveLength(0);
+  });
+
+  it("replie CONT/CONC à l'import et empêche toute injection de balise GEDCOM à l'export", async () => {
+    const injected = await createPerson(db, {
+      firstName: "Alice\n0 @I99@ INDI\n1 NAME /EVIL/",
+      lastName: "Du/Pont\r\n1 DEAT Y",
+      birthName: "Né/e\nEvil",
+      birthDate: "1980-05-10",
+    });
+    const { createEvent } = await import("./event.js");
+    await createEvent(db, {
+      personId: injected.id,
+      type: "libre",
+      label: "Fête\n0 @F99@ FAM",
+      place: "Paris\r\n2 DATE 1999",
+      description: "Ligne 1\nLigne 2\r\nLigne 3",
+    });
+
+    const exported = await exportGedcom(db);
+    expect(exported).not.toMatch(/^0 @I99@ INDI$/m);
+    expect(exported).not.toMatch(/^0 @F99@ FAM$/m);
+    expect(exported).not.toMatch(/^1 DEAT Y$/m);
+    expect(exported).not.toMatch(/^2 DATE 1999$/m);
+    expect(exported.match(/^0 @I\d+@ INDI$/gm)).toHaveLength(1);
+    expect(exported.match(/^0 @F\d+@ FAM$/gm)).toBeNull();
+    expect(exported).toContain("1 NAME Alice 0 @I99@ INDI 1 NAME EVIL /Du Pont 1 DEAT Y/");
+    expect(exported).toContain("2 NOTE Ligne 1\n3 CONT Ligne 2\n3 CONT Ligne 3");
+
+    const reimported = await createTestDb();
+    await importGedcom(reimported, exported);
+    expect(await listPersons(reimported)).toHaveLength(1);
+    expect(await listUnions(reimported)).toHaveLength(0);
+    expect((await listPersons(reimported))[0]?.livingStatus).toBeNull();
+
+    // CONC à l'import
+    const withConc = `0 HEAD
+0 @I1@ INDI
+1 NAME Jean /TEST/
+1 EVEN
+2 TYPE Note
+2 NOTE Début de phrase
+3 CONC  suite collée
+3 CONT Deuxième ligne
+0 TRLR
+`;
+    const db2 = await createTestDb();
+    await importGedcom(db2, withConc);
+    expect((await listAllEvents(db2))[0]?.description).toBe("Début de phrase suite collée\nDeuxième ligne");
+  });
+
+  it("applique les options de confidentialité import (livingVisibility) et export (exclude / anonymize / includePrivate)", async () => {
+    const now = new Date("2026-12-19T00:00:00.000Z");
+    const ged = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Ancetre /DECEDE/
+1 DEAT Y
+0 @I2@ INDI
+1 NAME Ancien /DATEPARTIELLE/
+1 BIRT
+2 DATE 1880
+0 @I3@ INDI
+1 NAME Alice /VIVANTE/
+1 BIRT
+2 DATE 15 MAR 1995
+2 PLAC Lyon
+0 @I4@ INDI
+1 NAME Bob /VIVANT/
+1 BIRT
+2 DATE 20 JUN 1994
+0 @F1@ FAM
+1 HUSB @I4@
+1 WIFE @I3@
+1 MARR
+2 DATE 10 JUN 2020
+2 PLAC Paris
+0 TRLR
+`;
+    await importGedcom(db, ged, { livingVisibility: "family", now, thresholdYears: 120 });
+    const persons = await listPersons(db);
+    const ancetre = persons.find((p) => p.firstName === "Ancetre")!;
+    const ancien = persons.find((p) => p.firstName === "Ancien")!;
+    const alice = persons.find((p) => p.firstName === "Alice")!;
+    const bob = persons.find((p) => p.firstName === "Bob")!;
+
+    expect(ancetre.livingStatus).toBe("deceased");
+    expect(ancetre.visibility).toBe("public");
+    expect(ancien.visibility).toBe("public");
+    expect(alice.visibility).toBe("family");
+    expect(bob.visibility).toBe("family");
+
+    // Ajouter une personne décédée privée
+    await createPerson(db, {
+      firstName: "Secret",
+      lastName: "DECEDE",
+      deathDate: "1990",
+      visibility: "private",
+    });
+
+    // Export public sans vivants ni non-publics
+    const publicNoLiving = await exportGedcom(db, {
+      includePrivate: false,
+      livingMode: "exclude",
+      now,
+      thresholdYears: 120,
+    });
+    expect(publicNoLiving).toContain("Ancetre");
+    expect(publicNoLiving).toContain("Ancien");
+    expect(publicNoLiving).not.toContain("Alice");
+    expect(publicNoLiving).not.toContain("Bob");
+    expect(publicNoLiving).not.toContain("Secret");
+    expect(publicNoLiving).not.toContain("0 @F1@ FAM");
+
+    // Export avec vivants exclus mais privés inclus
+    const excludeLivingKeepPrivate = await exportGedcom(db, {
+      includePrivate: true,
+      livingMode: "exclude",
+      now,
+      thresholdYears: 120,
+    });
+    expect(excludeLivingKeepPrivate).toContain("Secret");
+    expect(excludeLivingKeepPrivate).not.toContain("Alice");
+    expect(excludeLivingKeepPrivate).not.toContain("Paris");
+
+    // Export anonymisé : conserve la topologie INDI/FAM mais masque identité, dates et lieux des vivants
+    const anonymized = await exportGedcom(db, {
+      includePrivate: true,
+      livingMode: "anonymize",
+      now,
+      thresholdYears: 120,
+    });
+    expect(anonymized).toContain("1 NAME Personne /VIVANTE/");
+    expect(anonymized).not.toContain("Alice");
+    expect(anonymized).not.toContain("Bob");
+    expect(anonymized).not.toContain("15 MAR 1995");
+    expect(anonymized).not.toContain("Lyon");
+    expect(anonymized).not.toContain("10 JUN 2020");
+    expect(anonymized).not.toContain("Paris");
+    expect(anonymized).toContain("0 @F1@ FAM");
+    expect(anonymized).toContain("Ancetre");
+  });
+});
