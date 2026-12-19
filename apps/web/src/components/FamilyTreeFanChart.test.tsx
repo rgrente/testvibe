@@ -64,6 +64,53 @@ describe("FamilyTreeFanChart", () => {
     expect(push).toHaveBeenCalledWith("/visual-fixtures/secondary?personId=2");
   });
 
+  it("utilise role=group sur le SVG, fill-slate-600 sur les dates et conserve l’en-tête", () => {
+    render(<FamilyTreeFanChart tree={makeTree()} />);
+
+    const svg = screen.getByRole("group", { name: /^Éventail des ancêtres/ });
+    expect(svg.tagName.toLowerCase()).toBe("svg");
+    expect(screen.getByText("1950 – 2020")).toHaveClass("fill-slate-600");
+    expect(screen.getByRole("heading", { name: "Éventail d’ascendance" })).toHaveStyle({ fontSize: "14px", fontWeight: "700" });
+  });
+
+  it("centre automatiquement scrollLeft sur la racine lorsque le viewport déborde", () => {
+    const ownScrollWidth = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "scrollWidth");
+    const ownClientWidth = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLDivElement.prototype, "scrollWidth", { configurable: true, get: () => 720 });
+    Object.defineProperty(HTMLDivElement.prototype, "clientWidth", { configurable: true, get: () => 318 });
+    try {
+      render(<FamilyTreeFanChart tree={makeTree()} />);
+      expect(screen.getByTestId("family-tree-fan-chart").scrollLeft).toBe(201);
+    } finally {
+      if (ownScrollWidth) Object.defineProperty(HTMLDivElement.prototype, "scrollWidth", ownScrollWidth);
+      else delete (HTMLDivElement.prototype as { scrollWidth?: number }).scrollWidth;
+      if (ownClientWidth) Object.defineProperty(HTMLDivElement.prototype, "clientWidth", ownClientWidth);
+      else delete (HTMLDivElement.prototype as { clientWidth?: number }).clientWidth;
+    }
+  });
+
+  it("rend un implexe et des IDs inversés sans clé dupliquée ni erreur", () => {
+    const tree: FamilyTree = {
+      rootId: 1,
+      nodes: [
+        { person: { id: 1, firstName: "Racine", lastName: "Test", birthName: null, birthDate: null, deathDate: null, gender: "M" }, generation: 0 },
+        { person: { id: 20, firstName: "Père", lastName: "Test", birthName: null, birthDate: null, deathDate: null, gender: "M" }, generation: -1 },
+        { person: { id: 10, firstName: "Mère", lastName: "Test", birthName: null, birthDate: null, deathDate: null, gender: "F" }, generation: -1 },
+        { person: { id: 5, firstName: "Aïeul", lastName: "Commun", birthName: null, birthDate: null, deathDate: null, gender: "M" }, generation: -2 },
+      ],
+      edges: [
+        { type: "filiation", filiationId: 1, parentId: 10, childId: 1, role: "biologique" },
+        { type: "filiation", filiationId: 2, parentId: 20, childId: 1, role: "biologique" },
+        { type: "filiation", filiationId: 3, parentId: 5, childId: 20, role: "biologique" },
+        { type: "filiation", filiationId: 4, parentId: 5, childId: 10, role: "biologique" },
+      ],
+    } as FamilyTree;
+
+    render(<FamilyTreeFanChart tree={tree} />);
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+    expect(screen.getAllByRole("link", { name: "Aïeul Commun, génération 2" })).toHaveLength(2);
+  });
+
   it.each(["Enter", " "])("navigue au clavier avec %p", (key) => {
     render(<FamilyTreeFanChart tree={makeTree()} />);
     fireEvent.keyDown(screen.getByRole("link", { name: "Parent Test, génération 1" }), { key });

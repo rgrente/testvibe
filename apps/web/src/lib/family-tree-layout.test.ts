@@ -3,6 +3,9 @@ import type { FamilyTree } from "@testvibe/core";
 import {
   buildReactFlowGraph,
   buildHierarchyRows,
+  formatBirthNameLabel,
+  generationDisplayNumber,
+  generationSemanticLabel,
   GENERATION_ROW_HEIGHT,
   PERSON_NODE_WIDTH,
   PERSON_NODE_HEIGHT,
@@ -11,6 +14,7 @@ import {
   type PersonNodeData,
   type RoutedFiliationEdgeData,
 } from "./family-tree-layout";
+import { grenteRenaultTree } from "../test-fixtures/grente-renault-tree";
 
 function makeTree(): FamilyTree {
   return {
@@ -631,5 +635,153 @@ describe("buildHierarchyRows", () => {
   it("inclut le label complet (prénom + nom)", () => {
     const rows = buildHierarchyRows(makeTree());
     expect(rows.find((r) => r.personId === 4)!.label).toBe("Ralph King");
+  });
+
+  it("qualifie les relations de grenteRenaultTree vis-à-vis de la racine", () => {
+    const rows = buildHierarchyRows(grenteRenaultTree);
+    const byId = new Map(rows.map((row) => [row.personId, row]));
+
+    expect(byId.get(5)).toMatchObject({ relationKind: "focus", relationBadge: "FOCUS" });
+    expect(byId.get(6)).toMatchObject({ relationKind: "spouse", relationBadge: "Conjoint·e" });
+    expect(byId.get(7)).toMatchObject({ relationKind: "sibling", relationBadge: "Frère / Sœur" });
+    expect(byId.get(8)).toMatchObject({ relationKind: "sibling", relationBadge: "Frère / Sœur" });
+    expect(byId.get(9)).toMatchObject({ relationKind: "sibling", relationBadge: "Frère / Sœur" });
+    expect(byId.get(1)).toMatchObject({ relationKind: "parent", relationBadge: "Parent" });
+    expect(byId.get(2)).toMatchObject({ relationKind: "parent", relationBadge: "Parent" });
+    expect(byId.get(3)).toMatchObject({ relationKind: "step-parent", relationBadge: "Beau-parent" });
+    expect(byId.get(4)).toMatchObject({ relationKind: "step-parent", relationBadge: "Beau-parent" });
+    expect(byId.get(10)).toMatchObject({ relationKind: "child", relationBadge: "Enfant" });
+  });
+});
+
+describe("generation labels, birth name agreement, large multi-unions, and pruned routing", () => {
+  it("numérote de façon monotone et nomme distinctement les générations -4 à +4", () => {
+    expect([-4, -3, -2, -1, 0, 1, 2, 3, 4].map(generationSemanticLabel)).toEqual([
+      "ASCENDANTS (G-4)",
+      "ARRIÈRE-GRANDS-PARENTS",
+      "GRANDS-PARENTS",
+      "PARENTS",
+      "MOI & FRATRIE",
+      "ENFANTS",
+      "PETITS-ENFANTS",
+      "ARRIÈRE-PETITS-ENFANTS",
+      "DESCENDANTS (G+4)",
+    ]);
+    expect([-2, -1, 0, 1, 2].map((g) => generationDisplayNumber(g))).toEqual([1, 2, 3, 4, 5]);
+    expect([-3, -2, -1, 0, 1, 2, 3].map((g) => generationDisplayNumber(g, -3))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect([-4, -3, -2, -1, 0].map((g) => generationDisplayNumber(g, -4))).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("accorde le libellé du nom de naissance selon le genre", () => {
+    expect(formatBirthNameLabel("Dupont", "M")).toBe("né Dupont");
+    expect(formatBirthNameLabel("Kaminker", "F")).toBe("née Kaminker");
+    expect(formatBirthNameLabel("Moreau", "autre")).toBe("né·e Moreau");
+    expect(formatBirthNameLabel("Moreau", null)).toBe("né·e Moreau");
+  });
+
+  it("centre le hub d'une étoile à 4 personnes sans jonction dans une carte et de façon déterministe", () => {
+    const baseTree: FamilyTree = {
+      rootId: 1,
+      nodes: [
+        { person: { id: 1, firstName: "Hub", lastName: "Central", birthDate: "1970-01-01", deathDate: null, gender: "M" } as any, generation: 0 },
+        { person: { id: 2, firstName: "Partenaire", lastName: "A", birthDate: "1971-01-01", deathDate: null, gender: "F" } as any, generation: 0 },
+        { person: { id: 3, firstName: "Partenaire", lastName: "B", birthDate: "1972-01-01", deathDate: null, gender: "F" } as any, generation: 0 },
+        { person: { id: 4, firstName: "Partenaire", lastName: "C", birthDate: "1973-01-01", deathDate: null, gender: "F" } as any, generation: 0 },
+        { person: { id: 10, firstName: "Enfant", lastName: "C", birthDate: "2000-01-01", deathDate: null, gender: null } as any, generation: 1 },
+      ],
+      edges: [
+        { type: "union", unionId: 10, personIds: [1, 2] },
+        { type: "union", unionId: 20, personIds: [1, 3] },
+        { type: "union", unionId: 30, personIds: [1, 4] },
+        { type: "filiation", filiationId: 1, parentId: 1, childId: 10, role: "biologique" },
+        { type: "filiation", filiationId: 2, parentId: 4, childId: 10, role: "biologique" },
+      ],
+    };
+
+    const graph = buildReactFlowGraph(baseTree);
+    const reversedGraph = buildReactFlowGraph({
+      ...baseTree,
+      nodes: [...baseTree.nodes].reverse(),
+      edges: [...baseTree.edges].reverse(),
+    });
+    const personXs = [2, 1, 3, 4].map((id) => graph.nodes.find((n) => n.id === String(id))!.position.x);
+    expect(personXs[0]).toBeLessThan(personXs[1]);
+    expect(personXs[1]).toBeLessThan(personXs[2]);
+    expect(personXs[2]).toBeLessThan(personXs[3]);
+
+    const personBoxes = graph.nodes
+      .filter((node) => node.type === "person")
+      .map((node) => ({ left: node.position.x, right: node.position.x + PERSON_NODE_WIDTH, top: node.position.y, bottom: node.position.y + PERSON_NODE_HEIGHT }));
+    for (const junction of graph.nodes.filter((node) => node.type === "unionJunction")) {
+      const cx = junction.position.x + 4;
+      const cy = junction.position.y + 4;
+      for (const box of personBoxes) {
+        expect(cx > box.left && cx < box.right && cy > box.top && cy < box.bottom).toBe(false);
+      }
+    }
+
+    const posMap = (g: typeof graph) => new Map(g.nodes.map((n) => [n.id, n.position]));
+    expect(posMap(reversedGraph).get("1")).toEqual(posMap(graph).get("1"));
+    expect(posMap(reversedGraph).get("4")).toEqual(posMap(graph).get("4"));
+  });
+
+  it("ordonne une chaîne d'unions à 4 personnes en gardant chaque couple adjacent", () => {
+    const chainTree: FamilyTree = {
+      rootId: 1,
+      nodes: [
+        { person: { id: 1, firstName: "A", lastName: "Chain", birthDate: "1980-01-01", deathDate: null, gender: null } as any, generation: 0 },
+        { person: { id: 2, firstName: "B", lastName: "Chain", birthDate: "1981-01-01", deathDate: null, gender: null } as any, generation: 0 },
+        { person: { id: 3, firstName: "C", lastName: "Chain", birthDate: "1982-01-01", deathDate: null, gender: null } as any, generation: 0 },
+        { person: { id: 4, firstName: "D", lastName: "Chain", birthDate: "1983-01-01", deathDate: null, gender: null } as any, generation: 0 },
+      ],
+      edges: [
+        { type: "union", unionId: 1, personIds: [1, 2] },
+        { type: "union", unionId: 2, personIds: [2, 3] },
+        { type: "union", unionId: 3, personIds: [3, 4] },
+      ],
+    };
+
+    const graph = buildReactFlowGraph(chainTree);
+    const xOf = (id: number) => graph.nodes.find((node) => node.id === String(id))!.position.x;
+    expect(Math.abs(xOf(1) - xOf(2))).toBe(300);
+    expect(Math.abs(xOf(2) - xOf(3))).toBe(300);
+    expect(Math.abs(xOf(3) - xOf(4))).toBe(300);
+  });
+
+  it("route sans collision sur un grand arbre multi-branches avec élagage spatial", () => {
+    const nodes: FamilyTree["nodes"] = [];
+    const edges: FamilyTree["edges"] = [];
+    let nextId = 1;
+    let nextFil = 1;
+    for (let branch = 0; branch < 6; branch += 1) {
+      const parentId = nextId++;
+      nodes.push({ person: { id: parentId, firstName: `Parent`, lastName: `${branch}`, birthDate: null, deathDate: null, gender: null } as any, generation: 0 });
+      for (let c = 0; c < 5; c += 1) {
+        const childId = nextId++;
+        nodes.push({ person: { id: childId, firstName: `Enfant`, lastName: `${branch}-${c}`, birthDate: null, deathDate: null, gender: null } as any, generation: 1 });
+        edges.push({ type: "filiation", filiationId: nextFil++, parentId, childId, role: "biologique" });
+      }
+    }
+    const graph = buildReactFlowGraph({ rootId: 1, nodes, edges });
+    const cards = graph.nodes
+      .filter((node) => node.type === "person")
+      .map((node) => ({
+        left: node.position.x,
+        right: node.position.x + PERSON_NODE_WIDTH,
+        top: node.position.y,
+        bottom: node.position.y + PERSON_NODE_HEIGHT,
+      }));
+    const segments = graph.edges.flatMap((edge) =>
+      edge.type === "filiation" ? ((edge.data as RoutedFiliationEdgeData).segments ?? []) : [],
+    );
+    expect(nodes).toHaveLength(36);
+    expect(segments.length).toBeGreaterThan(0);
+    for (const segment of segments) {
+      const hits = cards.filter((card) =>
+        segment.x1 === segment.x2
+          ? segment.x1 > card.left && segment.x1 < card.right && Math.max(segment.y1, segment.y2) > card.top && Math.min(segment.y1, segment.y2) < card.bottom
+          : segment.y1 > card.top && segment.y1 < card.bottom && Math.max(segment.x1, segment.x2) > card.left && Math.min(segment.x1, segment.x2) < card.right);
+      expect(hits).toHaveLength(0);
+    }
   });
 });

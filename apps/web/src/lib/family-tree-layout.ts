@@ -89,16 +89,28 @@ function personLabel(tree: FamilyTree, personId: number): string {
 }
 
 export function generationSemanticLabel(generation: number): string {
-  if (generation <= -2) return "GRANDS-PARENTS";
-  if (generation === -1) return "PARENTS";
   if (generation === 0) return "MOI & FRATRIE";
+  if (generation === -1) return "PARENTS";
+  if (generation === -2) return "GRANDS-PARENTS";
+  if (generation === -3) return "ARRIÈRE-GRANDS-PARENTS";
+  if (generation <= -4) return `ASCENDANTS (G${generation})`;
   if (generation === 1) return "ENFANTS";
-  return "PETITS-ENFANTS";
+  if (generation === 2) return "PETITS-ENFANTS";
+  if (generation === 3) return "ARRIÈRE-PETITS-ENFANTS";
+  return `DESCENDANTS (G+${generation})`;
 }
 
-/** Numérotation stable de la référence, même quand une bande est absente. */
-export function generationDisplayNumber(generation: number): number {
-  return Math.max(1, generation + 3);
+/** Numérotation stable de la référence, décalée si une ascendance dépasse G-2. */
+export function generationDisplayNumber(generation: number, minGeneration = -2): number {
+  const base = Math.min(-2, minGeneration);
+  return generation - base + 1;
+}
+
+/** Accorde le libellé du nom de naissance selon le genre. */
+export function formatBirthNameLabel(birthName: string, gender: string | null): string {
+  if (gender === "M") return `né ${birthName}`;
+  if (gender === "F") return `née ${birthName}`;
+  return `né·e ${birthName}`;
 }
 
 /**
@@ -186,6 +198,7 @@ export function buildReactFlowGraph(
 
   const placedPersonIds = new Set<number>();
   const xByPersonId = new Map<number, number>();
+  const largeUnionMemberIds = new Set<number>();
   const personNodes: ReactFlowGraphNode[] = [];
 
   const placeNode = (n: (typeof sortedByGeneration)[number], x: number) => {
@@ -256,6 +269,54 @@ export function buildReactFlowGraph(
         if (center) {
           const endpoints = members.filter((member) => member !== center);
           members = [endpoints[0], center, endpoints[1]];
+        }
+      } else if (members.length >= 4) {
+        members.forEach((member) => largeUnionMemberIds.add(member.person.id));
+        const adjacency = new Map<number, Set<number>>();
+        for (const member of members) adjacency.set(member.person.id, new Set());
+        for (const edge of unionEdges) {
+          if (edge.personIds.length !== 2) continue;
+          const [a, b] = edge.personIds;
+          if (a === undefined || b === undefined || a === b) continue;
+          if (!componentIds.has(a) || !componentIds.has(b)) continue;
+          adjacency.get(a)!.add(b);
+          adjacency.get(b)!.add(a);
+        }
+
+        const hubs = members.filter((member) => (adjacency.get(member.person.id)?.size ?? 0) >= 3);
+        const nonHubs = members.filter((member) => member !== hubs[0]);
+        if (hubs.length === 1 && nonHubs.every((member) => (adjacency.get(member.person.id)?.size ?? 0) === 1)) {
+          const hub = hubs[0]!;
+          const partners = [...nonHubs].sort(compareSiblingOrder);
+          const mid = Math.floor(partners.length / 2);
+          members = [...partners.slice(0, mid), hub, ...partners.slice(mid)];
+        } else {
+          const ordered: typeof members = [];
+          const visited = new Set<number>();
+          const startCandidates = [...members].sort((a, b) => {
+            const degA = adjacency.get(a.person.id)?.size ?? 0;
+            const degB = adjacency.get(b.person.id)?.size ?? 0;
+            const posA = degA > 0 ? 0 : 1;
+            const posB = degB > 0 ? 0 : 1;
+            if (posA !== posB) return posA - posB;
+            if (degA !== degB) return degA - degB;
+            return compareSiblingOrder(a, b);
+          });
+          const visit = (current: FamilyTreeNode) => {
+            if (visited.has(current.person.id)) return;
+            visited.add(current.person.id);
+            ordered.push(current);
+            const neighbors = [...(adjacency.get(current.person.id) ?? [])]
+              .map((id) => byPersonId.get(id)!)
+              .sort((a, b) => {
+                const degDiff = (adjacency.get(a.person.id)?.size ?? 0) - (adjacency.get(b.person.id)?.size ?? 0);
+                if (degDiff !== 0) return degDiff;
+                return compareSiblingOrder(a, b);
+              });
+            for (const neighbor of neighbors) visit(neighbor);
+          };
+          for (const candidate of startCandidates) visit(candidate);
+          members = ordered;
         }
       }
       units.push({ members });
@@ -420,78 +481,108 @@ export function buildReactFlowGraph(
     // Les cartes source sont traversées uniquement au départ de leur ancre.
     // Les autres cibles restent des obstacles afin qu'une branche de fratrie
     // ne puisse jamais couper la carte d'un autre enfant.
-    const obstacles = expandedCards.filter((card) => !endpointIds.has(card.personId) || targetIds.has(card.personId));
-    const defaultBusY = (sourceY + targets[0].y) / 2;
+    const allValidObstacles = expandedCards.filter((card) => !endpointIds.has(card.personId) || targetIds.has(card.personId));
+    const padX = 2 * (PERSON_NODE_WIDTH + SIBLING_PITCH);
+    const padY = PERSON_NODE_HEIGHT + LINK_OBSTACLE_MARGIN;
+    const windowMinX = Math.min(sourceX, ...targets.map((target) => target.x)) - padX;
+    const windowMaxX = Math.max(sourceX, ...targets.map((target) => target.x)) + padX;
+    const windowMinY = Math.min(sourceY, ...targets.map((target) => target.y)) - padY;
+    const windowMaxY = Math.max(sourceY, ...targets.map((target) => target.y)) + padY;
+    const localObstacles = allValidObstacles.filter(
+      (card) => card.right >= windowMinX && card.left <= windowMaxX
+        && card.bottom >= windowMinY && card.top <= windowMaxY,
+    );
 
     const downward = targets[0].y >= sourceY;
-    const blockingEdges = obstacles
-      .filter((card) => downward ? card.top > sourceY && card.top < targets[0].y : card.bottom < sourceY && card.bottom > targets[0].y)
-      .map((card) => downward ? card.top : card.bottom);
-    const nearestEdge = downward ? Math.min(...blockingEdges) : Math.max(...blockingEdges);
-    const preferredBusY = blockingEdges.length > 0 ? (sourceY + nearestEdge) / 2 : defaultBusY;
-    const isBetweenRows = (y: number) => downward
-      ? y >= sourceY && y <= targets[0].y
-      : y <= sourceY && y >= targets[0].y;
-    const busYCandidates = [...new Set([
-      preferredBusY,
-      defaultBusY,
-      ...obstacles.flatMap((card) => [card.top, card.bottom]),
-    ].filter(isBetweenRows))]
-      .sort((a, b) => Math.abs(a - preferredBusY) - Math.abs(b - preferredBusY) || a - b);
+    const defaultBusY = (sourceY + targets[0].y) / 2;
 
-    const pathIsFree = (target: RoutedFiliationTarget, segments: OrthogonalSegment[]) => segments.every((segment, index) =>
-      obstacles.every((card) => {
-        const ownFinalIngress = card.personId === target.personId && index === segments.length - 1;
-        return ownFinalIngress || !crossesCard(segment, card);
-      }));
+    const attemptWithObstacles = (
+      obstacles: typeof allValidObstacles,
+      allowFallback: boolean,
+    ): { bus: OrthogonalSegment; segments: OrthogonalSegment[]; isPerfect: boolean } | undefined => {
+      const blockingEdges = obstacles
+        .filter((card) => downward ? card.top > sourceY && card.top < targets[0].y : card.bottom < sourceY && card.bottom > targets[0].y)
+        .map((card) => downward ? card.top : card.bottom);
+      const nearestEdge = downward ? Math.min(...blockingEdges) : Math.max(...blockingEdges);
+      const preferredBusY = blockingEdges.length > 0 ? (sourceY + nearestEdge) / 2 : defaultBusY;
+      const isBetweenRows = (y: number) => downward
+        ? y >= sourceY && y <= targets[0].y
+        : y <= sourceY && y >= targets[0].y;
+      const busYCandidates = [...new Set([
+        preferredBusY,
+        defaultBusY,
+        ...obstacles.flatMap((card) => [card.top, card.bottom]),
+      ].filter(isBetweenRows))]
+        .sort((a, b) => Math.abs(a - preferredBusY) - Math.abs(b - preferredBusY) || a - b);
 
-    const buildRoute = (busY: number, allowFallback: boolean) => {
-      const pathToTarget = (target: RoutedFiliationTarget, routeX: number): OrthogonalSegment[] => {
-        const approachY = target.y >= sourceY
-          ? target.y - LINK_OBSTACLE_MARGIN
-          : target.y + PERSON_NODE_HEIGHT + LINK_OBSTACLE_MARGIN;
-        return [
-          { x1: routeX, y1: busY, x2: routeX, y2: approachY, kind: "branch" },
-          ...(routeX === target.x ? [] : [{ x1: routeX, y1: approachY, x2: target.x, y2: approachY, kind: "branch" as const }]),
-          { x1: target.x, y1: approachY, x2: target.x, y2: target.y, kind: "branch" },
+      const pathIsFree = (target: RoutedFiliationTarget, segments: OrthogonalSegment[]) => segments.every((segment, index) =>
+        obstacles.every((card) => {
+          const ownFinalIngress = card.personId === target.personId && index === segments.length - 1;
+          return ownFinalIngress || !crossesCard(segment, card);
+        }));
+
+      const buildRoute = (busY: number, fallback: boolean) => {
+        const pathToTarget = (target: RoutedFiliationTarget, routeX: number): OrthogonalSegment[] => {
+          const approachY = target.y >= sourceY
+            ? target.y - LINK_OBSTACLE_MARGIN
+            : target.y + PERSON_NODE_HEIGHT + LINK_OBSTACLE_MARGIN;
+          return [
+            { x1: routeX, y1: busY, x2: routeX, y2: approachY, kind: "branch" },
+            ...(routeX === target.x ? [] : [{ x1: routeX, y1: approachY, x2: target.x, y2: approachY, kind: "branch" as const }]),
+            { x1: target.x, y1: approachY, x2: target.x, y2: target.y, kind: "branch" },
+          ];
+        };
+        const routeXs = targets.map((target) => {
+          const candidates = [...new Set([
+            target.x,
+            sourceX,
+            ...targets.map((candidate) => candidate.x),
+            ...obstacles.flatMap((card) => [card.left, card.right]),
+          ])].sort((a, b) => Math.abs(a - target.x) - Math.abs(b - target.x) || a - b);
+          return candidates.find((candidate) => pathIsFree(target, pathToTarget(target, candidate)));
+        });
+        if (!fallback && routeXs.some((routeX) => routeX === undefined)) return undefined;
+        const resolvedRouteXs = routeXs.map((routeX, index) => routeX ?? targets[index].x);
+        const bus: OrthogonalSegment = {
+          x1: Math.min(sourceX, ...resolvedRouteXs), y1: busY,
+          x2: Math.max(sourceX, ...resolvedRouteXs), y2: busY,
+          kind: "bus",
+        };
+        const routedStem: OrthogonalSegment = { x1: sourceX, y1: sourceY, x2: sourceX, y2: busY, kind: "stem" };
+        const segments: OrthogonalSegment[] = [
+          routedStem,
+          bus,
+          ...targets.flatMap((target, index) => pathToTarget(target, resolvedRouteXs[index])),
         ];
+        const trunkIsFree = [routedStem, bus].every((segment) =>
+          obstacles.every((card) => !crossesCard(segment, card)));
+        return { bus, segments, isPerfect: trunkIsFree && routeXs.every((routeX) => routeX !== undefined) };
       };
-      const routeXs = targets.map((target) => {
-        const candidates = [...new Set([
-          target.x,
-          sourceX,
-          ...targets.map((candidate) => candidate.x),
-          ...obstacles.flatMap((card) => [card.left, card.right]),
-        ])].sort((a, b) => Math.abs(a - target.x) - Math.abs(b - target.x) || a - b);
-        return candidates.find((candidate) => pathIsFree(target, pathToTarget(target, candidate)));
-      });
-      if (!allowFallback && routeXs.some((routeX) => routeX === undefined)) return undefined;
-      const resolvedRouteXs = routeXs.map((routeX, index) => routeX ?? targets[index].x);
-      const bus: OrthogonalSegment = {
-        x1: Math.min(sourceX, ...resolvedRouteXs), y1: busY,
-        x2: Math.max(sourceX, ...resolvedRouteXs), y2: busY,
-        kind: "bus",
-      };
-      const routedStem: OrthogonalSegment = { x1: sourceX, y1: sourceY, x2: sourceX, y2: busY, kind: "stem" };
-      const segments: OrthogonalSegment[] = [
-        routedStem,
-        bus,
-        ...targets.flatMap((target, index) => pathToTarget(target, resolvedRouteXs[index])),
-      ];
-      const trunkIsFree = [routedStem, bus].every((segment) =>
-        obstacles.every((card) => !crossesCard(segment, card)));
-      return { bus, segments, isPerfect: trunkIsFree && routeXs.every((routeX) => routeX !== undefined) };
+
+      for (const busY of busYCandidates) {
+        const route = buildRoute(busY, false);
+        if (route?.isPerfect) return route;
+      }
+
+      if (!allowFallback) return undefined;
+      return buildRoute(preferredBusY, true)!;
     };
 
-    for (const busY of busYCandidates) {
-      const route = buildRoute(busY, false);
-      if (route?.isPerfect) return { bus: route.bus, segments: route.segments };
+    const fitsLocalWindow = (segments: OrthogonalSegment[]) => segments.every(
+      (segment) => Math.min(segment.x1, segment.x2) >= windowMinX
+        && Math.max(segment.x1, segment.x2) <= windowMaxX
+        && Math.min(segment.y1, segment.y2) >= windowMinY
+        && Math.max(segment.y1, segment.y2) <= windowMaxY,
+    );
+
+    const localRoute = attemptWithObstacles(localObstacles, false);
+    if (localRoute && fitsLocalWindow(localRoute.segments)) {
+      return { bus: localRoute.bus, segments: localRoute.segments };
     }
 
-    // Dernier recours rendu-sûr : conserve le tracé orthogonal et connecté
-    // du candidat préféré, même si une collision résiduelle est inévitable.
-    const fallback = buildRoute(preferredBusY, true)!;
-    return { bus: fallback.bus, segments: fallback.segments };
+    // Repli sur l'ensemble des obstacles si aucun canal parfait n'existe dans la fenêtre locale.
+    const fullRoute = attemptWithObstacles(allValidObstacles, true)!;
+    return { bus: fullRoute.bus, segments: fullRoute.segments };
   };
 
   /** Ensemble des parents connus (via Filiation) de chaque enfant. */
@@ -505,8 +596,10 @@ export function buildReactFlowGraph(
   }
 
   const unionJunctionNodes: ReactFlowGraphNode[] = [];
+  const occupiedJunctions: Array<{ xCenter: number; y: number }> = [];
   const edges: ReactFlowGraphEdge[] = [];
   const consumedFiliationIds = new Set<number>();
+  const cardWidth = layoutProfile === "desktop" ? PERSON_NODE_WIDTH : 150;
 
   for (const union of unionEdges) {
     const [partnerA, partnerB] = union.personIds;
@@ -519,15 +612,53 @@ export function buildReactFlowGraph(
       continue;
     }
 
+    const baseJunctionY = posA.y + PERSON_HANDLE_Y_OFFSET - JUNCTION_HALF_SIZE;
+    let junctionCenterX = (posA.x + posB.x) / 2 + personNodeHalfWidth;
+    let junctionY = baseJunctionY;
+
+    if (
+      largeUnionMemberIds.has(partnerA)
+      && largeUnionMemberIds.has(partnerB)
+      && Math.abs(posA.x - posB.x) > unionPartnerGap
+    ) {
+      const minX = Math.min(posA.x, posB.x);
+      const maxX = Math.max(posA.x, posB.x);
+      const gapCenters: number[] = [];
+      for (let x = minX; x < maxX; x += unionPartnerGap) {
+        gapCenters.push(x + (cardWidth + unionPartnerGap) / 2);
+      }
+      const isFree = (xCenter: number, y: number) => occupiedJunctions.every(
+        (existing) => Math.abs(existing.xCenter - xCenter) >= 10 || Math.abs(existing.y - y) >= 10,
+      );
+      const freeAtBase = gapCenters.find((xCenter) => isFree(xCenter, baseJunctionY));
+      if (freeAtBase !== undefined) {
+        junctionCenterX = freeAtBase;
+      } else {
+        let placed = false;
+        for (let level = 0; !placed; level += 1) {
+          const candidateY = posA.y - 16 - level * 12;
+          const freeAbove = gapCenters.find((xCenter) => isFree(xCenter, candidateY));
+          if (freeAbove !== undefined) {
+            junctionCenterX = freeAbove;
+            junctionY = candidateY;
+            placed = true;
+          }
+        }
+      }
+    }
+
+    occupiedJunctions.push({ xCenter: junctionCenterX, y: junctionY });
+
     const junctionId = `union-${union.unionId}`;
     unionJunctionNodes.push({
       id: junctionId,
       type: "unionJunction",
       position: {
-        x: (posA.x + posB.x) / 2 + personNodeHalfWidth - JUNCTION_HALF_SIZE,
+        x: junctionCenterX - JUNCTION_HALF_SIZE,
         // Même partenaires nécessairement à la même génération (donc même y) :
-        // aligné sur l'offset fixe des handles latéraux pour un lien horizontal.
-        y: posA.y + PERSON_HANDLE_Y_OFFSET - JUNCTION_HALF_SIZE,
+        // aligné sur l'offset fixe des handles latéraux pour un lien horizontal
+        // (ou décalé dans un intervalle libre / au-dessus pour les multi-unions >= 4).
+        y: junctionY,
       },
       data: { unionId: union.unionId },
     });
@@ -573,8 +704,8 @@ export function buildReactFlowGraph(
     }
 
     if (children.length > 0) {
-      const sourceX = (posA.x + posB.x) / 2 + personNodeHalfWidth;
-      const sourceY = posA.y + PERSON_HANDLE_Y_OFFSET + JUNCTION_HALF_SIZE;
+      const sourceX = junctionCenterX;
+      const sourceY = junctionY + JUNCTION_HALF_SIZE * 2;
       const targetPoints = children
         .map(({ childId, roles }) => {
           const position = positionByPersonId.get(String(childId))!;
@@ -638,6 +769,20 @@ export function buildReactFlowGraph(
   return { nodes: [...personNodes, ...unionJunctionNodes], edges };
 }
 
+export type RelativeRelationKind =
+  | "focus"
+  | "spouse"
+  | "sibling"
+  | "inlaw-sibling"
+  | "peer"
+  | "parent"
+  | "step-parent"
+  | "child"
+  | "step-child"
+  | "child-in-law"
+  | "ancestor"
+  | "descendant";
+
 export interface HierarchyRow {
   personId: number;
   label: string;
@@ -649,26 +794,142 @@ export interface HierarchyRow {
   gender: string | null;
   /** Nombre de niveaux d'indentation (0 pour la racine). */
   depth: number;
+  relationKind: RelativeRelationKind;
+  relationBadge: string | null;
+}
+
+function buildRelationClassifier(tree: FamilyTree) {
+  const rootId = tree.rootId;
+  const directParentRoles = new Map<number, Set<string>>();
+  const directChildRoles = new Map<number, Set<string>>();
+  const parentsOf = new Map<number, Set<number>>();
+  const childrenOf = new Map<number, Set<number>>();
+  const partnersOf = new Map<number, Set<number>>();
+
+  for (const edge of tree.edges) {
+    if (edge.type === "filiation") {
+      const pSet = parentsOf.get(edge.childId) ?? new Set<number>();
+      pSet.add(edge.parentId);
+      parentsOf.set(edge.childId, pSet);
+
+      const cSet = childrenOf.get(edge.parentId) ?? new Set<number>();
+      cSet.add(edge.childId);
+      childrenOf.set(edge.parentId, cSet);
+
+      if (edge.childId === rootId) {
+        const roles = directParentRoles.get(edge.parentId) ?? new Set<string>();
+        roles.add(edge.role);
+        directParentRoles.set(edge.parentId, roles);
+      }
+      if (edge.parentId === rootId) {
+        const roles = directChildRoles.get(edge.childId) ?? new Set<string>();
+        roles.add(edge.role);
+        directChildRoles.set(edge.childId, roles);
+      }
+    } else {
+      for (const a of edge.personIds) {
+        const set = partnersOf.get(a) ?? new Set<number>();
+        for (const b of edge.personIds) {
+          if (b !== a) set.add(b);
+        }
+        partnersOf.set(a, set);
+      }
+    }
+  }
+
+  const rootPartnerIds = partnersOf.get(rootId) ?? new Set<number>();
+  const siblingIds = new Set<number>();
+  for (const parentId of directParentRoles.keys()) {
+    for (const childId of childrenOf.get(parentId) ?? []) {
+      if (childId !== rootId) siblingIds.add(childId);
+    }
+  }
+
+  const siblingPartnerIds = new Set<number>();
+  for (const siblingId of siblingIds) {
+    for (const partnerId of partnersOf.get(siblingId) ?? []) {
+      siblingPartnerIds.add(partnerId);
+    }
+  }
+
+  const parentPartnerIds = new Set<number>();
+  for (const parentId of directParentRoles.keys()) {
+    for (const partnerId of partnersOf.get(parentId) ?? []) {
+      parentPartnerIds.add(partnerId);
+    }
+  }
+
+  const spouseParentIds = new Set<number>();
+  const spouseChildIds = new Set<number>();
+  for (const partnerId of rootPartnerIds) {
+    for (const parentId of parentsOf.get(partnerId) ?? []) spouseParentIds.add(parentId);
+    for (const childId of childrenOf.get(partnerId) ?? []) spouseChildIds.add(childId);
+  }
+
+  const childPartnerIds = new Set<number>();
+  for (const childId of directChildRoles.keys()) {
+    for (const partnerId of partnersOf.get(childId) ?? []) childPartnerIds.add(partnerId);
+  }
+
+  return (personId: number, generation: number): { relationKind: RelativeRelationKind; relationBadge: string | null } => {
+    if (personId === rootId) return { relationKind: "focus", relationBadge: "FOCUS" };
+    if (generation === 0) {
+      if (rootPartnerIds.has(personId)) return { relationKind: "spouse", relationBadge: "Conjoint·e" };
+      if (siblingIds.has(personId)) return { relationKind: "sibling", relationBadge: "Frère / Sœur" };
+      if (siblingPartnerIds.has(personId)) return { relationKind: "inlaw-sibling", relationBadge: "Beau-frère / Belle-sœur" };
+      return { relationKind: "peer", relationBadge: "Proche" };
+    }
+    if (generation === -1) {
+      const roles = directParentRoles.get(personId);
+      if (roles && (roles.has("biologique") || roles.has("adopte"))) {
+        return { relationKind: "parent", relationBadge: "Parent" };
+      }
+      if ((roles && roles.size > 0) || parentPartnerIds.has(personId) || spouseParentIds.has(personId)) {
+        return { relationKind: "step-parent", relationBadge: "Beau-parent" };
+      }
+      return { relationKind: "parent", relationBadge: "Parent" };
+    }
+    if (generation === 1) {
+      const roles = directChildRoles.get(personId);
+      if (roles && (roles.has("biologique") || roles.has("adopte"))) {
+        return { relationKind: "child", relationBadge: "Enfant" };
+      }
+      if ((roles && roles.size > 0) || spouseChildIds.has(personId)) {
+        return { relationKind: "step-child", relationBadge: "Bel-enfant" };
+      }
+      if (childPartnerIds.has(personId)) {
+        return { relationKind: "child-in-law", relationBadge: "Gendre / Belle-fille" };
+      }
+      return { relationKind: "child", relationBadge: "Enfant" };
+    }
+    if (generation <= -2) return { relationKind: "ancestor", relationBadge: null };
+    return { relationKind: "descendant", relationBadge: null };
+  };
 }
 
 /**
  * Construit une liste plate triée par génération (ascendants d'abord,
- * puis racine, puis descendants), avec un niveau d'indentation dérivé
- * de la distance à la racine — utilisée par la vue mobile simplifiée
- * (pas de pan/zoom, juste une liste hiérarchique indentée).
+ * puis racine, puis descendants), avec qualification relationnelle vis-à-vis
+ * de la personne racine — utilisée par la vue mobile / liste accessible.
  */
 export function buildHierarchyRows(tree: FamilyTree): HierarchyRow[] {
+  const classify = buildRelationClassifier(tree);
   return [...tree.nodes]
     .sort(compareSiblingOrder)
-    .map((n) => ({
-      personId: n.person.id,
-      label: personLabel(tree, n.person.id),
-      birthName: n.person.birthName,
-      generation: n.generation,
-      isRoot: n.person.id === tree.rootId,
-      birthDate: n.person.birthDate,
-      deathDate: n.person.deathDate,
-      gender: n.person.gender,
-      depth: Math.abs(n.generation),
-    }));
+    .map((n) => {
+      const { relationKind, relationBadge } = classify(n.person.id, n.generation);
+      return {
+        personId: n.person.id,
+        label: personLabel(tree, n.person.id),
+        birthName: n.person.birthName,
+        generation: n.generation,
+        isRoot: n.person.id === tree.rootId,
+        birthDate: n.person.birthDate,
+        deathDate: n.person.deathDate,
+        gender: n.person.gender,
+        depth: Math.abs(n.generation),
+        relationKind,
+        relationBadge,
+      };
+    });
 }
