@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,6 @@ describe("SQLite/libSQL integration", () => {
 
     try {
       await migrate(db, { migrationsFolder });
-      await db.run(sql`pragma foreign_keys = on`);
 
       const [parent, child] = await db.batch([
         db.insert(person).values({ firstName: "Ada", lastName: "Lovelace" }).returning(),
@@ -102,7 +101,6 @@ describe("SQLite/libSQL integration", () => {
     const instance = createDb(`file:${resolve(directory, "integrity.db")}`);
     try {
       await migrate(instance.db, { migrationsFolder });
-      await instance.db.run(sql`pragma foreign_keys = on`);
       await instance.client.execute("insert into person (first_name, last_name) values ('A', 'Test'), ('B', 'Test'), ('C', 'Test'), ('D', 'Test'), ('E', 'Test')");
       await expect(instance.client.execute("insert into filiation (parent_id, child_id, role) values (1, 1, 'biologique')")).rejects.toThrow();
       await instance.client.execute("insert into filiation (parent_id, child_id, role) values (1, 2, 'biologique')");
@@ -389,6 +387,57 @@ describe("SQLite/libSQL integration", () => {
       await expect(readFile(resolve(uploadsPath, "unexpected.bin"))).rejects.toThrow();
     } finally {
       restored.client.close();
+    }
+  });
+
+  it("applies WAL, busy_timeout, and foreign_keys pragmas lazily and across transaction rotations", async () => {
+    const directory = await temporaryDirectory();
+    const databasePath = resolve(directory, "pragmas.db");
+    const unusedPath = resolve(directory, "never-opened.db");
+
+    const unused = createDb(`file:${unusedPath}`);
+    await expect(access(unusedPath)).rejects.toThrow();
+    unused.client.close();
+    await expect(access(unusedPath)).rejects.toThrow();
+
+    const instance = createDb(`file:${databasePath}`);
+    try {
+      await expect(access(databasePath)).rejects.toThrow();
+      await migrate(instance.db, { migrationsFolder });
+      await expect(access(databasePath)).resolves.toBeUndefined();
+
+      expect((await instance.client.execute("PRAGMA foreign_keys")).rows[0]?.foreign_keys).toBe(1);
+      expect(String((await instance.client.execute("PRAGMA journal_mode")).rows[0]?.journal_mode).toLowerCase()).toBe("wal");
+      expect((await instance.client.execute("PRAGMA busy_timeout")).rows[0]?.timeout).toBe(5000);
+
+      await instance.db.transaction(async (tx) => {
+        expect((await tx.all<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))[0]?.foreign_keys).toBe(1);
+        expect((await tx.all<{ timeout: number }>(sql`PRAGMA busy_timeout`))[0]?.timeout).toBe(5000);
+        const [parent] = await tx.insert(person).values({ firstName: "Tx1", lastName: "Parent" }).returning();
+        const [child] = await tx.insert(person).values({ firstName: "Tx1", lastName: "Child" }).returning();
+        await tx.insert(filiation).values({ parentId: parent!.id, childId: child!.id, role: "biologique" });
+        await expect(tx.insert(filiation).values({ parentId: 9999, childId: child!.id, role: "biologique" })).rejects.toThrow();
+        await tx.delete(person).where(eq(person.id, parent!.id));
+        expect(await tx.select().from(filiation)).toHaveLength(0);
+      });
+
+      // After @libsql/client rotates its underlying connection on transaction(),
+      // pragmas and FK enforcement must still be active on subsequent calls.
+      expect((await instance.client.execute("PRAGMA foreign_keys")).rows[0]?.foreign_keys).toBe(1);
+      expect((await instance.client.execute("PRAGMA busy_timeout")).rows[0]?.timeout).toBe(5000);
+
+      await instance.db.transaction(async (tx) => {
+        expect((await tx.all<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))[0]?.foreign_keys).toBe(1);
+        expect((await tx.all<{ timeout: number }>(sql`PRAGMA busy_timeout`))[0]?.timeout).toBe(5000);
+        const [parent] = await tx.insert(person).values({ firstName: "Tx2", lastName: "Parent" }).returning();
+        const [child] = await tx.insert(person).values({ firstName: "Tx2", lastName: "Child" }).returning();
+        await tx.insert(filiation).values({ parentId: parent!.id, childId: child!.id, role: "biologique" });
+        await expect(tx.insert(filiation).values({ parentId: 9999, childId: child!.id, role: "biologique" })).rejects.toThrow();
+        await tx.delete(person).where(eq(person.id, parent!.id));
+        expect(await tx.select().from(filiation)).toHaveLength(0);
+      });
+    } finally {
+      instance.client.close();
     }
   });
 

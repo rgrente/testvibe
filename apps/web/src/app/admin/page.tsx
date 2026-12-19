@@ -1,5 +1,6 @@
 import { adminListPersons, adminListUnions, adminListFiliations } from "@testvibe/core";
 import Link from "next/link";
+import { requireAdminSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
  * Accessible uniquement après authentification via /admin/login.
  */
 export default async function AdminPage() {
+  await requireAdminSession();
   const [persons, unions, filiations] = await Promise.all([
     adminListPersons(),
     adminListUnions(),

@@ -57,8 +57,42 @@ jobs:
       - name: Test
         run: pnpm test
 
+  visual:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: Enable pinned pnpm through Corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace dependencies
+        run: pnpm --filter @testvibe/db build && pnpm --filter @testvibe/core build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @testvibe/web exec playwright install --with-deps chromium
+
+      - name: Run Playwright visual conformance suite
+        run: pnpm --filter @testvibe/web test:visual
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: apps/web/test-results/
+          if-no-files-found: ignore
+
   release:
-    needs: build
+    needs: [build, visual]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency:
       group: release-main
@@ -103,10 +137,11 @@ jobs:
           fi
 
   docker:
-    needs: [build, release]
+    needs: [build, visual, release]
     if: >-
       always() &&
       needs.build.result == 'success' &&
+      needs.visual.result == 'success' &&
       (github.event_name == 'pull_request' ||
       (github.event_name == 'push' &&
       ((github.ref == 'refs/heads/main' && needs.release.outputs.published == 'true') ||
