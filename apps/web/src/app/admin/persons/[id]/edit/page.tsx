@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdminMutation } from "@/lib/session";
+import { FamilyDateInput } from "@/components/FamilyDateInput";
+import { DEATH_BEFORE_BIRTH_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +34,8 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
     const firstName = formData.get("firstName")?.toString().trim();
     const lastName = formData.get("lastName")?.toString().trim();
     const birthName = formData.get("birthName")?.toString().trim() || null;
-    const birthDate = formData.get("birthDate")?.toString().trim() || null;
-    const deathDate = formData.get("deathDate")?.toString().trim() || null;
+    const parsedBirthDate = parseFamilyDateInput(formData.get("birthDate")?.toString());
+    const parsedDeathDate = parseFamilyDateInput(formData.get("deathDate")?.toString());
     const gender = formData.get("gender")?.toString().trim() || null;
     const livingStatus = formData.get("livingStatus")?.toString() as "living" | "deceased" | undefined;
     const visibility = formData.get("visibility")?.toString() as "public" | "family" | "private" | undefined;
@@ -41,9 +43,21 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
     if (!firstName || !lastName) {
       redirect(`/admin/persons/${id}/edit?error=champs_requis`);
     }
+    if (!parsedBirthDate.ok || !parsedDeathDate.ok) {
+      redirect(`/admin/persons/${id}/edit?error=validation`);
+    }
 
     try {
-      await adminUpdatePerson(id, { firstName, lastName, birthName, birthDate, deathDate, gender, livingStatus, visibility });
+      await adminUpdatePerson(id, {
+        firstName,
+        lastName,
+        birthName,
+        birthDate: parsedBirthDate.value,
+        deathDate: parsedDeathDate.value,
+        gender,
+        livingStatus,
+        visibility,
+      });
     } catch {
       redirect(`/admin/persons/${id}/edit?error=validation`);
     }
@@ -102,30 +116,20 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
-        <div>
-          <label htmlFor="birthDate" className="mb-1 block text-sm font-medium text-slate-700">
-            Date de naissance
-          </label>
-          <input
-            id="birthDate"
-            name="birthDate"
-            type="date"
-            defaultValue={person.birthDate ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label htmlFor="deathDate" className="mb-1 block text-sm font-medium text-slate-700">
-            Date de décès
-          </label>
-          <input
-            id="deathDate"
-            name="deathDate"
-            type="date"
-            defaultValue={person.deathDate ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
+        <FamilyDateInput
+          id="birthDate"
+          name="birthDate"
+          label="Date de naissance"
+          defaultValue={person.birthDate}
+        />
+        <FamilyDateInput
+          id="deathDate"
+          name="deathDate"
+          label="Date de décès"
+          defaultValue={person.deathDate}
+          notBeforeFieldName="birthDate"
+          notBeforeErrorMessage={DEATH_BEFORE_BIRTH_ERROR}
+        />
         <div>
           <label htmlFor="gender" className="mb-1 block text-sm font-medium text-slate-700">
             Genre

@@ -132,4 +132,26 @@ describe("PersonEventsPage", () => {
       visibility: "private",
     });
   });
+
+  it("normalise les dates françaises dans createEventAction et updateEventAction", async () => {
+    const createData = new FormData();
+    createData.set("personId", "7");
+    createData.set("type", "libre");
+    createData.set("eventDate", "04/1956");
+    await expect(createEventAction(createData)).rejects.toThrow("NEXT_REDIRECT");
+    expect(mocks.adminCreateEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ eventDate: "1956-04" }),
+    );
+
+    const updateData = new FormData();
+    updateData.set("id", "12");
+    updateData.set("personId", "7");
+    updateData.set("type", "libre");
+    updateData.set("eventDate", "12/04/1956");
+    await expect(updateEventAction(updateData)).rejects.toThrow("NEXT_REDIRECT");
+    expect(mocks.adminUpdateEvent).toHaveBeenLastCalledWith(
+      12,
+      expect.objectContaining({ eventDate: "1956-04-12" }),
+    );
+  });
 });

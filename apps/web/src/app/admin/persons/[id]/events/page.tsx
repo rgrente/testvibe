@@ -8,6 +8,7 @@ import { redirect, notFound } from "next/navigation";
 import { createEventAction, updateEventAction } from "./actions";
 import Link from "next/link";
 import PlaceAutocomplete from "@/components/PlaceAutocomplete";
+import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { requireAdminMutation } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -96,18 +97,11 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
               <option value="libre">Événement libre</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="eventDate" className="mb-1 block text-sm font-medium text-slate-700">
-              Date
-            </label>
-            <input
-              id="eventDate"
-              name="eventDate"
-              type="text"
-              placeholder="AAAA, AAAA-MM ou AAAA-MM-JJ"
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
+          <FamilyDateInput
+            id="eventDate"
+            name="eventDate"
+            label="Date"
+          />
           <div className="sm:col-span-2">
             <label htmlFor="label" className="mb-1 block text-sm font-medium text-slate-700">
               Libellé
@@ -176,10 +170,13 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
                       ))}
                     </select>
                   </label>
-                  <label className="text-xs font-medium text-slate-700">
-                    Date
-                    <input name="eventDate" type="text" placeholder="AAAA, AAAA-MM ou AAAA-MM-JJ" defaultValue={ev.eventDate ?? ""} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
+                  <FamilyDateInput
+                    id={`eventDate-${ev.id}`}
+                    name="eventDate"
+                    label="Date"
+                    defaultValue={ev.eventDate}
+                    labelClassName="mb-1 block text-xs font-medium text-slate-700"
+                  />
                   <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                     Libellé
                     <input name="label" type="text" defaultValue={ev.label ?? ""} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm" />

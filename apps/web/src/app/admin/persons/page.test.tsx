@@ -21,4 +21,16 @@ describe("PersonsPage", () => {
     expect(screen.getByRole("option", { name: "Famille" })).toHaveValue("family");
     expect(screen.getByRole("option", { name: "Privé" })).toHaveValue("private");
   });
+
+  it("remplace les champs type=date par FamilyDateInput (inputMode=text)", async () => {
+    const { container } = render(await PersonsPage({ searchParams: Promise.resolve({}) }));
+
+    expect(container.querySelector('input[type="date"]')).toBeNull();
+    const birth = screen.getByLabelText("Date de naissance");
+    const death = screen.getByLabelText("Date de décès");
+    expect(birth).toHaveAttribute("type", "text");
+    expect(birth).toHaveAttribute("inputmode", "text");
+    expect(death).toHaveAttribute("type", "text");
+    expect(death).toHaveAttribute("inputmode", "text");
+  });
 });
