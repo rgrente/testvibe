@@ -31,7 +31,10 @@ async function restoreQuarantine(quarantinePath: string, filePath: string): Prom
 function mediaNotFound() {
   return NextResponse.json({ error: "Fichier introuvable." }, {
     status: 404,
-    headers: { "Cache-Control": "private, no-store" },
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 }
 
@@ -71,6 +74,8 @@ export async function GET(
     headers: {
       "Content-Type": metadata.mimeType,
       "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
     },
   });
 }

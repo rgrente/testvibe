@@ -7,6 +7,8 @@ import PlaceAutocomplete from "@/components/PlaceAutocomplete";
 import type { Union, UnionType } from "@testvibe/core";
 import UnionPersonSearch from "@/components/UnionPersonSearch";
 import { requireAdminMutation } from "@/lib/session";
+import { FamilyDateInput } from "@/components/FamilyDateInput";
+import { END_BEFORE_START_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +36,8 @@ export default async function EditUnionPage({ params, searchParams }: EditUnionP
   async function updateUnionAction(formData: FormData) {
     "use server";
     await requireAdminMutation();
-    const startDate = formData.get("startDate")?.toString().trim() || null;
-    const endDate = formData.get("endDate")?.toString().trim() || null;
+    const parsedStartDate = parseFamilyDateInput(formData.get("startDate")?.toString());
+    const parsedEndDate = parseFamilyDateInput(formData.get("endDate")?.toString());
     const type = formData.get("type")?.toString() as UnionType;
     const place = formData.get("place")?.toString().trim() || null;
     const latitudeRaw = formData.get("latitude")?.toString().trim();
@@ -53,9 +55,20 @@ export default async function EditUnionPage({ params, searchParams }: EditUnionP
     if (!hasValidPartners) {
       redirect(`/admin/unions/${id}/edit?error=personnes_requises`);
     }
+    if (!parsedStartDate.ok || !parsedEndDate.ok) {
+      redirect(`/admin/unions/${id}/edit?error=validation`);
+    }
 
     try {
-      await adminUpdateUnion(id, { type, startDate, endDate, place, latitude, longitude, personIds });
+      await adminUpdateUnion(id, {
+        type,
+        startDate: parsedStartDate.value,
+        endDate: parsedEndDate.value,
+        place,
+        latitude,
+        longitude,
+        personIds,
+      });
     } catch {
       redirect(`/admin/unions/${id}/edit?error=validation`);
     }
@@ -86,33 +99,23 @@ export default async function EditUnionPage({ params, searchParams }: EditUnionP
             <option value="libre">Union libre</option>
           </select>
         </div>
-        <div>
-          <label htmlFor="startDate" className="mb-1 block text-sm font-medium text-slate-700">
-            Date de début
-          </label>
-          <input
-            id="startDate"
-            name="startDate"
-            type="date"
-            defaultValue={union.startDate ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
+        <FamilyDateInput
+          id="startDate"
+          name="startDate"
+          label="Date de début"
+          defaultValue={union.startDate}
+        />
+        <FamilyDateInput
+          id="endDate"
+          name="endDate"
+          label="Date de fin"
+          defaultValue={union.endDate}
+          notBeforeFieldName="startDate"
+          notBeforeErrorMessage={END_BEFORE_START_ERROR}
+        />
         <div className="sm:col-span-2">
           <label htmlFor="union-place" className="mb-1 block text-sm font-medium text-slate-700">Ville ou lieu</label>
           <PlaceAutocomplete inputId="union-place" defaultPlace={union.place ?? ""} defaultLatitude={union.latitude} defaultLongitude={union.longitude} placeholder="Rechercher une ville…" />
-        </div>
-        <div>
-          <label htmlFor="endDate" className="mb-1 block text-sm font-medium text-slate-700">
-            Date de fin
-          </label>
-          <input
-            id="endDate"
-            name="endDate"
-            type="date"
-            defaultValue={union.endDate ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
-          />
         </div>
         <div className="sm:col-span-2">
           <fieldset>

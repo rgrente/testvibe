@@ -4,20 +4,17 @@
  * Sert de proxy vers un fournisseur de géocodage public configurable :
  *   - `GEOCODE_PROVIDER=nominatim` (défaut) → OpenStreetMap Nominatim
  *   - `GEOCODE_PROVIDER=photon`    → Photon / Komoot
- *
- * ⚠️ Confidentialité : l'utilisation de ce module envoie la chaîne de ville
- * saisie à un tiers public (l'éditeur du fournisseur). Cette divulgation est
- * documentée dans `.env.example`. Le choix définitif du fournisseur pour la
- * PRODUCTION fait l'objet d'un gate humain distinct (hors implémentation).
+ *   - `GEOCODE_PROVIDER=none`      → désactive tout appel réseau externe
  *
  * Politique de bon usage (Nominatim) :
  *   - User-Agent explicite et conforme (identification de l'application).
- *   - Rate-limit : au maximum 1 requête/seconde vers Nominatim.
- *   - Cache en mémoire des réponses pour éviter les appels redondants.
+ *   - File sérialisée : au maximum 1 requête/seconde vers Nominatim même sous concurrence.
+ *   - Cache LRU borné + TTL en mémoire (les erreurs ne sont jamais mises en cache).
  *
  * Ce module s'exécute dans le runtime Node (jamais importé par `proxy.ts`).
  */
-export type GeocodeProvider = "nominatim" | "photon";
+export type ActiveGeocodeProvider = "nominatim" | "photon";
+export type GeocodeProvider = ActiveGeocodeProvider | "none";
 
 export interface GeocodeSuggestion {
   label: string;
@@ -30,22 +27,32 @@ export interface GeocodeOptions {
   env?: Record<string, string | undefined>;
   /** Fonction fetch (injectable pour les tests). */
   fetchFn?: typeof fetch;
-  /** Horloge (injectable pour tester le rate-limit). */
+  /** Horloge (injectable pour tester le rate-limit et le TTL). */
   now?: () => number;
+  /** Temporisation (injectable pour les tests de concurrence). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
-export const DEFAULT_GEOCODE_PROVIDER: GeocodeProvider = "nominatim";
+export const DEFAULT_GEOCODE_PROVIDER: ActiveGeocodeProvider = "nominatim";
 
 export const DEFAULT_GEOCODE_USER_AGENT =
   "testvibe-web/0.1 (admin geocoding; contact: https://github.com/rgrente/testvibe)";
 
-/** Intervalle minimum entre deux requêtes Nominatim (~1 req/s). */
-const NOMINATIM_MIN_INTERVAL_MS = 1000;
+/** Intervalle minimum entre deux départs de requêtes Nominatim (1 req/s). */
+export const NOMINATIM_MIN_INTERVAL_MS = 1000;
+
+/** Bornes de longueur de la requête `q`. */
+export const MIN_GEOCODE_QUERY_LENGTH = 2;
+export const MAX_GEOCODE_QUERY_LENGTH = 160;
+
+/** Bornes du cache mémoire LRU + TTL. */
+export const MAX_GEOCODE_CACHE_ENTRIES = 200;
+export const GEOCODE_CACHE_TTL_MS = 15 * 60 * 1000;
 
 /** Nombre de résultats demandé au fournisseur. */
 const LIMIT = 5;
 
-const PROVIDER_URLS: Record<GeocodeProvider, (q: string) => URL> = {
+const PROVIDER_URLS: Record<ActiveGeocodeProvider, (q: string) => URL> = {
   nominatim: (q) => {
     const url = new URL("https://nominatim.openstreetmap.org/search");
     url.searchParams.set("format", "json");
@@ -61,20 +68,43 @@ const PROVIDER_URLS: Record<GeocodeProvider, (q: string) => URL> = {
   },
 };
 
-/** Cache en mémoire : clé = `${provider}:${query normalisée}`. */
-const cache = new Map<string, GeocodeSuggestion[]>();
+interface CacheEntry {
+  suggestions: GeocodeSuggestion[];
+  expiresAt: number;
+}
 
-/** Horodatage de la dernière requête réelle envoyée (throttling Nominatim). */
-let lastProviderRequestAt = 0;
+/** Cache LRU borné en mémoire : clé = `${provider}:${query normalisée}`. */
+const cache = new Map<string, CacheEntry>();
+
+/** Chaîne de promesses sérialisant les appels Nominatim concurrents. */
+let nominatimQueue: Promise<void> = Promise.resolve();
+
+/** Horodatage du dernier départ réel de requête Nominatim. */
+let lastNominatimRequestAt: number | null = null;
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Réinitialise le cache et l'état de file Nominatim (tests unitaires uniquement). */
+export function resetGeocodeStateForTests(): void {
+  cache.clear();
+  nominatimQueue = Promise.resolve();
+  lastNominatimRequestAt = null;
+}
 
 /**
  * Résout le fournisseur configuré par l'environnement.
- * Toute valeur inconnue retombe sur `nominatim` (défaut).
+ * Accepte `photon` et `none` (insensible à la casse) ; toute autre valeur
+ * retombe sur `nominatim` (défaut).
  */
 export function getGeocodeProvider(
   env: Record<string, string | undefined> = process.env,
 ): GeocodeProvider {
-  return env.GEOCODE_PROVIDER === "photon" ? "photon" : DEFAULT_GEOCODE_PROVIDER;
+  const normalized = env.GEOCODE_PROVIDER?.trim().toLowerCase();
+  if (normalized === "photon") return "photon";
+  if (normalized === "none") return "none";
+  return DEFAULT_GEOCODE_PROVIDER;
 }
 
 /** Résout le User-Agent envoyé au fournisseur. */
@@ -85,28 +115,69 @@ export function getUserAgent(
 }
 
 /** Construit l'URL d'interrogation du fournisseur (exposé pour les tests). */
-export function buildGeocodeUrl(provider: GeocodeProvider, query: string): URL {
+export function buildGeocodeUrl(provider: ActiveGeocodeProvider, query: string): URL {
   return PROVIDER_URLS[provider](query);
 }
 
 /** Normalise une chaîne de recherche pour la clé de cache. */
-function cacheKey(provider: GeocodeProvider, query: string): string {
+function cacheKey(provider: ActiveGeocodeProvider, query: string): string {
   return `${provider}:${query.trim().toLowerCase()}`;
 }
 
-/** Attend l'intervalle minimum entre deux requêtes Nominatim. */
-async function enforceRateLimit(
-  provider: GeocodeProvider,
-  now: () => number,
-): Promise<void> {
-  if (provider !== "nominatim") return;
-  const elapsed = now() - lastProviderRequestAt;
-  if (elapsed < NOMINATIM_MIN_INTERVAL_MS) {
-    await new Promise((resolve) =>
-      setTimeout(resolve, NOMINATIM_MIN_INTERVAL_MS - elapsed),
-    );
+function getCachedSuggestions(key: string, currentTime: number): GeocodeSuggestion[] | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (currentTime >= entry.expiresAt) {
+    cache.delete(key);
+    return null;
   }
-  lastProviderRequestAt = now();
+  // Rafraîchit la récence LRU en replaçant la clé en fin de Map.
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.suggestions;
+}
+
+function setCachedSuggestions(
+  key: string,
+  suggestions: GeocodeSuggestion[],
+  currentTime: number,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else {
+    while (cache.size >= MAX_GEOCODE_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, {
+    suggestions,
+    expiresAt: currentTime + GEOCODE_CACHE_TTL_MS,
+  });
+}
+
+function enqueueNominatim<T>(task: () => Promise<T>): Promise<T> {
+  const run = nominatimQueue.then(task, task);
+  nominatimQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function waitForNominatimSlot(
+  now: () => number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  if (lastNominatimRequestAt !== null) {
+    const elapsed = now() - lastNominatimRequestAt;
+    if (elapsed < NOMINATIM_MIN_INTERVAL_MS) {
+      const waitMs = elapsed < 0 ? NOMINATIM_MIN_INTERVAL_MS : NOMINATIM_MIN_INTERVAL_MS - elapsed;
+      await sleep(waitMs);
+    }
+  }
+  lastNominatimRequestAt = now();
 }
 
 interface NominatimResult {
@@ -176,11 +247,15 @@ export function parsePhotonResponse(data: unknown): GeocodeSuggestion[] {
   return suggestions;
 }
 
+type FetchResult =
+  | { ok: true; suggestions: GeocodeSuggestion[] }
+  | { ok: false };
+
 async function fetchSuggestions(
-  provider: GeocodeProvider,
+  provider: ActiveGeocodeProvider,
   query: string,
-  options: Required<Pick<GeocodeOptions, "env" | "fetchFn">> & { now: () => number },
-): Promise<GeocodeSuggestion[]> {
+  options: Required<Pick<GeocodeOptions, "env" | "fetchFn">>,
+): Promise<FetchResult> {
   const url = buildGeocodeUrl(provider, query);
   let response: Response;
   try {
@@ -189,30 +264,30 @@ async function fetchSuggestions(
       signal: AbortSignal.timeout(8000),
     });
   } catch {
-    // Erreur réseau/abandon : on retombe sur la saisie manuelle.
-    return [];
+    return { ok: false };
   }
   if (!response.ok) {
-    return [];
+    return { ok: false };
   }
   let data: unknown;
   try {
     data = await response.json();
   } catch {
-    return [];
+    return { ok: false };
   }
-  if (provider === "photon") {
-    return parsePhotonResponse(data);
-  }
-  return parseNominatimResponse(data);
+  return {
+    ok: true,
+    suggestions: provider === "photon"
+      ? parsePhotonResponse(data)
+      : parseNominatimResponse(data),
+  };
 }
 
 /**
  * Interroge le fournisseur configuré et renvoie des suggestions normalisées
- * `{ label, latitude, longitude }`. Respecte le rate-limit et stocke les
- * réponses en cache en mémoire. Les erreurs réseau/parse ne sont jamais
- * propagées : elles renvoient une liste vide (l'UI retombe alors sur la
- * saisie manuelle).
+ * `{ label, latitude, longitude }`. Sérialise les requêtes Nominatim (1 req/s),
+ * borne la longueur de `q` (2..160), applique un cache LRU + TTL sans mettre
+ * en cache les erreurs, et respecte `GEOCODE_PROVIDER=none`.
  */
 export async function geocodeSuggestions(
   query: string,
@@ -221,23 +296,38 @@ export async function geocodeSuggestions(
   const env = options.env ?? process.env;
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? defaultSleep;
 
   const trimmed = query.trim();
-  if (!trimmed) return [];
+  if (
+    trimmed.length < MIN_GEOCODE_QUERY_LENGTH ||
+    trimmed.length > MAX_GEOCODE_QUERY_LENGTH
+  ) {
+    return [];
+  }
 
   const provider = getGeocodeProvider(env);
-  const key = cacheKey(provider, trimmed);
+  if (provider === "none") return [];
 
-  const cached = cache.get(key);
+  const key = cacheKey(provider, trimmed);
+  const cached = getCachedSuggestions(key, now());
   if (cached) return cached;
 
-  await enforceRateLimit(provider, now);
-  const suggestions = await fetchSuggestions(provider, trimmed, {
-    env,
-    fetchFn,
-    now,
-  });
+  if (provider === "nominatim") {
+    return enqueueNominatim(async () => {
+      const cachedInQueue = getCachedSuggestions(key, now());
+      if (cachedInQueue) return cachedInQueue;
 
-  cache.set(key, suggestions);
-  return suggestions;
+      await waitForNominatimSlot(now, sleep);
+      const result = await fetchSuggestions(provider, trimmed, { env, fetchFn });
+      if (!result.ok) return [];
+      setCachedSuggestions(key, result.suggestions, now());
+      return result.suggestions;
+    });
+  }
+
+  const result = await fetchSuggestions(provider, trimmed, { env, fetchFn });
+  if (!result.ok) return [];
+  setCachedSuggestions(key, result.suggestions, now());
+  return result.suggestions;
 }

@@ -4,10 +4,96 @@
  * Le fichier physique est stocké sur le système de fichiers local par l'appelant ;
  * ce module gère uniquement les métadonnées en base.
  */
+import { rename, unlink } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { media, type Database } from "@testvibe/db";
 import type { Media, MediaInput } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
+
+export interface DeleteMediaFilesOptions {
+  /** Répertoire contenant les fichiers physiques médias. */
+  uploadDir?: string;
+}
+
+export interface StagedMediaDeletion {
+  id: number;
+  filename: string;
+  originalPath: string;
+  quarantinePath: string;
+}
+
+function isSafeMediaFilename(filename: string): boolean {
+  return basename(filename) === filename && /^[a-zA-Z0-9._-]+$/.test(filename);
+}
+
+/**
+ * Phase 1 de la suppression atomique : déplace les fichiers physiques en
+ * quarantaine `.deleting-<id>-<filename>`. Ignore ENOENT (fichier déjà absent)
+ * et restaure les fichiers déjà déplacés en cas d'erreur disque non-ENOENT.
+ */
+export async function quarantineMediaFiles(
+  rows: ReadonlyArray<{ id: number; filename: string }>,
+  uploadDir?: string,
+): Promise<StagedMediaDeletion[]> {
+  if (!uploadDir) return [];
+  const seen = new Set<number>();
+  const staged: StagedMediaDeletion[] = [];
+  for (const row of rows) {
+    if (seen.has(row.id) || !isSafeMediaFilename(row.filename)) continue;
+    seen.add(row.id);
+    const originalPath = join(uploadDir, row.filename);
+    const quarantinePath = join(uploadDir, `.deleting-${row.id}-${row.filename}`);
+    try {
+      await rename(originalPath, quarantinePath);
+      staged.push({ id: row.id, filename: row.filename, originalPath, quarantinePath });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        continue;
+      }
+      await restoreQuarantinedMediaFiles(staged);
+      throw error;
+    }
+  }
+  return staged;
+}
+
+/**
+ * Rollback : restaure au mieux les fichiers mis en quarantaine vers leur nom
+ * d'origine (jusqu'à 3 tentatives par fichier). Tout résidu reste récupérable
+ * par `recoverMediaArtifacts`.
+ */
+export async function restoreQuarantinedMediaFiles(
+  staged: ReadonlyArray<StagedMediaDeletion>,
+): Promise<void> {
+  for (const item of [...staged].reverse()) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await rename(item.quarantinePath, item.originalPath);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      }
+    }
+  }
+}
+
+/**
+ * Phase 3 post-commit : supprime définitivement les fichiers en quarantaine.
+ * Ignore ENOENT et toute erreur transitoire de unlink (le prochain passage de
+ * `recoverMediaArtifacts` les nettoiera puisque la ligne DB n'existe plus).
+ */
+export async function unlinkQuarantinedMediaFiles(
+  staged: ReadonlyArray<StagedMediaDeletion>,
+): Promise<void> {
+  for (const item of staged) {
+    try {
+      await unlink(item.quarantinePath);
+    } catch {
+      // Déjà absent ou sera nettoyé au prochain passage de recoverMediaArtifacts.
+    }
+  }
+}
 
 const ALLOWED_MIME_TYPES = [
   "image/jpeg",

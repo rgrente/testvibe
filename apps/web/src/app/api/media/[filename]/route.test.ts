@@ -161,7 +161,25 @@ describe("GET /api/media/[filename]", () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-security-policy")).toBe("sandbox");
     expect(response.headers.get("content-type")).toBe("image/png");
+  });
+
+  it("includes nosniff and sandbox headers when serving a PDF", async () => {
+    core.getMediaForWebByFilename.mockResolvedValueOnce({
+      id: 8,
+      filename: "acte.pdf",
+      mimeType: "application/pdf",
+    });
+    const response = await GET(new Request("https://family.example/api/media/acte.pdf") as never, {
+      params: Promise.resolve({ filename: "acte.pdf" }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/pdf");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-security-policy")).toBe("sandbox");
   });
 
   it("serves protected media to an authenticated admin", async () => {
@@ -190,6 +208,7 @@ describe("GET /api/media/[filename]", () => {
 
     expect(response.status).toBe(404);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(core.adminGetMediaByFilename).not.toHaveBeenCalled();
   });
 });

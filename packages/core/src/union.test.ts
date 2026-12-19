@@ -144,4 +144,30 @@ describe("Union CRUD", () => {
     const created = await createUnion(db, { personIds: [a.id], place: "   " });
     expect(created.place).toBeNull();
   });
+
+  it("valide les dates partielles/françaises et les intervalles inclusifs", async () => {
+    const a = await createPerson(db, { firstName: "Ada", lastName: "Lovelace" });
+    const created = await createUnion(db, {
+      personIds: [a.id],
+      startDate: "1954",
+      endDate: "10/03/1954",
+    });
+    expect(created.startDate).toBe("1954");
+    expect(created.endDate).toBe("1954-03-10");
+
+    const updated = await updateUnion(db, created.id, { startDate: "04/1954", endDate: "1954" });
+    expect(updated.startDate).toBe("1954-04");
+    expect(updated.endDate).toBe("1954");
+
+    await expect(createUnion(db, {
+      personIds: [a.id],
+      startDate: "1956-04-31",
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    await expect(createUnion(db, {
+      personIds: [a.id],
+      startDate: "1954-06",
+      endDate: "1954-05",
+    })).rejects.toBeInstanceOf(ValidationError);
+  });
 });

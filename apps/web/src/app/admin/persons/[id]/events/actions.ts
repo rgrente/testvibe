@@ -4,6 +4,7 @@ import { adminCreateEvent, adminUpdateEvent } from "@testvibe/core";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdminMutation } from "@/lib/session";
+import { parseFamilyDateInput } from "@/lib/family-date";
 
 export async function createEventAction(formData: FormData) {
   await requireAdminMutation();
@@ -16,7 +17,7 @@ export async function createEventAction(formData: FormData) {
     | "libre"
     | undefined;
   const label = formData.get("label")?.toString().trim() || null;
-  const eventDate = formData.get("eventDate")?.toString().trim() || null;
+  const parsedEventDate = parseFamilyDateInput(formData.get("eventDate")?.toString());
   const description = formData.get("description")?.toString().trim() || null;
   const place = formData.get("place")?.toString().trim() || null;
   const latStr = formData.get("latitude")?.toString().trim();
@@ -28,8 +29,21 @@ export async function createEventAction(formData: FormData) {
   if (!personId || !type) {
     redirect(`/admin/persons/${personId}/events?error=champs_requis`);
   }
+  if (!parsedEventDate.ok) {
+    redirect(`/admin/persons/${personId}/events?error=validation`);
+  }
   try {
-    await adminCreateEvent({ personId, type, label, eventDate, description, place, latitude, longitude, visibility });
+    await adminCreateEvent({
+      personId,
+      type,
+      label,
+      eventDate: parsedEventDate.value,
+      description,
+      place,
+      latitude,
+      longitude,
+      visibility,
+    });
   } catch {
     redirect(`/admin/persons/${personId}/events?error=validation`);
   }
@@ -49,7 +63,7 @@ export async function updateEventAction(formData: FormData) {
     | "libre"
     | undefined;
   const label = formData.get("label")?.toString().trim() || null;
-  const eventDate = formData.get("eventDate")?.toString().trim() || null;
+  const parsedEventDate = parseFamilyDateInput(formData.get("eventDate")?.toString());
   const description = formData.get("description")?.toString().trim() || null;
   const place = formData.get("place")?.toString().trim() || null;
   const latStr = formData.get("latitude")?.toString().trim();
@@ -61,12 +75,15 @@ export async function updateEventAction(formData: FormData) {
   if (!id || !personId || !type) {
     redirect(`/admin/persons/${personId}/events?error=champs_requis`);
   }
+  if (!parsedEventDate.ok) {
+    redirect(`/admin/persons/${personId}/events?error=validation`);
+  }
   try {
     await adminUpdateEvent(id, {
       personId,
       type,
       label,
-      eventDate,
+      eventDate: parsedEventDate.value,
       description,
       place,
       latitude,

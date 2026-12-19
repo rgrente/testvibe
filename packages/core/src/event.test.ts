@@ -3,6 +3,10 @@
  * Phase 5, tâche #24.
  */
 import { describe, it, expect, beforeEach } from "vitest";
+import { mkdtemp, rm, writeFile, access, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
 import { createTestDb } from "./test-utils.js";
 import type { Database } from "@testvibe/db";
 import { createPerson } from "./person.js";
@@ -15,6 +19,7 @@ import {
   listMapLocations,
   updateEvent,
 } from "./event.js";
+import { createMedia, listMediaByEvent } from "./media.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 
 let db: Database;
@@ -76,9 +81,18 @@ describe("createEvent", () => {
 
   it("lève ValidationError pour une date invalide", async () => {
     const person = await createPerson(db, { firstName: "Eve", lastName: "Blanc" });
-    await expect(
-      createEvent(db, { personId: person.id, type: "naissance", eventDate: "pas-une-date" }),
-    ).rejects.toThrow(ValidationError);
+    for (const invalidDate of ["pas-une-date", "1956-13", "1956-04-31", "2023-02-29"]) {
+      await expect(
+        createEvent(db, { personId: person.id, type: "naissance", eventDate: invalidDate }),
+      ).rejects.toThrow(ValidationError);
+    }
+  });
+
+  it("normalise les dates partielles et françaises", async () => {
+    const person = await createPerson(db, { firstName: "Eve", lastName: "Blanc" });
+    expect((await createEvent(db, { personId: person.id, type: "libre", eventDate: "1884" })).eventDate).toBe("1884");
+    expect((await createEvent(db, { personId: person.id, type: "libre", eventDate: "04/1956" })).eventDate).toBe("1956-04");
+    expect((await createEvent(db, { personId: person.id, type: "libre", eventDate: "29/02/2024" })).eventDate).toBe("2024-02-29");
   });
 
   it("lève ValidationError pour une latitude hors bornes", async () => {
@@ -301,6 +315,52 @@ describe("deleteEvent", () => {
     const ev = await createEvent(db, { personId: person.id, type: "naissance" });
     await deleteEvent(db, ev.id);
     await expect(getEventById(db, ev.id)).rejects.toThrow(NotFoundError);
+  });
+
+  it("purge les fichiers médias liés, tolère ENOENT et restaure en cas d'échec SQLite", async () => {
+    const uploadDir = await mkdtemp(join(tmpdir(), "testvibe-event-media-"));
+    try {
+      const person = await createPerson(db, { firstName: "Fred", lastName: "Media" });
+      const ev = await createEvent(db, { personId: person.id, type: "libre", label: "Photo" });
+      const existingFile = "ev-file.png";
+      await writeFile(join(uploadDir, existingFile), "pngdata");
+      await createMedia(db, {
+        eventId: ev.id,
+        filename: existingFile,
+        originalName: existingFile,
+        mimeType: "image/png",
+        size: 7,
+      });
+      await createMedia(db, {
+        eventId: ev.id,
+        filename: "missing-file.png",
+        originalName: "missing-file.png",
+        mimeType: "image/png",
+        size: 3,
+      });
+
+      await deleteEvent(db, ev.id, { uploadDir });
+      await expect(getEventById(db, ev.id)).rejects.toThrow(NotFoundError);
+      expect(await listMediaByEvent(db, ev.id)).toHaveLength(0);
+      expect(await readdir(uploadDir)).toEqual([]);
+
+      const evRollback = await createEvent(db, { personId: person.id, type: "libre", label: "Keep" });
+      const rollbackFile = "rollback.png";
+      await writeFile(join(uploadDir, rollbackFile), "keep");
+      await createMedia(db, {
+        eventId: evRollback.id,
+        filename: rollbackFile,
+        originalName: rollbackFile,
+        mimeType: "image/png",
+        size: 4,
+      });
+      await db.run(sql.raw("CREATE TRIGGER fail_event_delete BEFORE DELETE ON event BEGIN SELECT RAISE(FAIL, 'boom'); END"));
+      await expect(deleteEvent(db, evRollback.id, { uploadDir })).rejects.toThrow();
+      await expect(access(join(uploadDir, rollbackFile))).resolves.toBeUndefined();
+      expect(await listMediaByEvent(db, evRollback.id)).toHaveLength(1);
+    } finally {
+      await rm(uploadDir, { recursive: true, force: true });
+    }
   });
 });
 

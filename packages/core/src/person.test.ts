@@ -1,10 +1,17 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { mkdtemp, rm, writeFile, access, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Database } from "@testvibe/db";
+import { unions, unionPartner } from "@testvibe/db";
 import { createTestDb, genealogyState } from "./test-utils.js";
 import { createPerson, getPersonById, listPersons, updatePerson, deletePerson } from "./person.js";
-import { createEvent, listEventsByPerson } from "./event.js";
+import { createEvent, listEventsByPerson, getEventById } from "./event.js";
+import { createMedia, listMediaByPerson, listMediaByEvent } from "./media.js";
+import { createUnion, getUnionById } from "./union.js";
+import { listCanonicalFamilyFacts } from "./projection.js";
 import { NotFoundError, ValidationError } from "./errors.js";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 describe("Person CRUD", () => {
   let db: Database;
@@ -107,6 +114,48 @@ describe("Person CRUD", () => {
         lastName: "Lovelace",
         birthDate: "1900-01-01",
         deathDate: "1899-01-01",
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("accepte et normalise les dates partielles et françaises, valide les intervalles intra-annuels et rejette les dates impossibles", async () => {
+    const partial = await createPerson(db, {
+      firstName: "Jean",
+      lastName: "Partiel",
+      birthDate: "1884",
+      deathDate: "04/1956",
+    });
+    expect(partial.birthDate).toBe("1884");
+    expect(partial.deathDate).toBe("1956-04");
+
+    const sameYear = await createPerson(db, {
+      firstName: "Léa",
+      lastName: "MemeAnnee",
+      birthDate: "1954",
+      deathDate: "10/03/1954",
+    });
+    expect(sameYear.birthDate).toBe("1954");
+    expect(sameYear.deathDate).toBe("1954-03-10");
+
+    const leap = await createPerson(db, {
+      firstName: "Luc",
+      lastName: "Bissextile",
+      birthDate: "2024-02-29",
+    });
+    expect(leap.birthDate).toBe("2024-02-29");
+
+    for (const invalidDate of ["1956-13", "1956-04-31", "2023-02-29", "May 1990"]) {
+      await expect(
+        createPerson(db, { firstName: "Bad", lastName: "Date", birthDate: invalidDate }),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+
+    await expect(
+      createPerson(db, {
+        firstName: "Inversé",
+        lastName: "Mois",
+        birthDate: "1954-06",
+        deathDate: "1954-05",
       }),
     ).rejects.toBeInstanceOf(ValidationError);
   });
@@ -230,5 +279,165 @@ describe("Auto-sync naissance/décès (syncBiographicalEvents)", () => {
     expect(naissances).toHaveLength(1);
     expect(naissances[0].eventDate).toBe("1815-12-10");
     expect(naissances[0].place).toBe("Londres"); // le lieu saisi est conservé
+  });
+
+  it("supprime un stub auto non enrichi lorsque birthDate est effacée à null", async () => {
+    const person = await createPerson(db, {
+      firstName: "Marie",
+      lastName: "Effacée",
+      birthDate: "1890",
+    });
+    expect(await listEventsByPerson(db, person.id)).toHaveLength(1);
+
+    await updatePerson(db, person.id, { birthDate: null });
+    expect(await listEventsByPerson(db, person.id)).toHaveLength(0);
+    const facts = await listCanonicalFamilyFacts(db);
+    expect(facts.filter((f) => f.personIds.includes(person.id))).toHaveLength(0);
+  });
+
+  it("efface eventDate sur un événement enrichi ou portant un média lors de la suppression de birthDate", async () => {
+    const person = await createPerson(db, {
+      firstName: "Claire",
+      lastName: "Enrichie",
+      birthDate: "1890",
+      deathDate: "1960",
+    });
+    const events = await listEventsByPerson(db, person.id);
+    const birthEvent = events.find((e) => e.type === "naissance")!;
+    const deathEvent = events.find((e) => e.type === "décès")!;
+    // Enrichit la naissance avec un lieu
+    await db.update((await import("@testvibe/db")).event).set({ place: "Rennes" }).where(eq((await import("@testvibe/db")).event.id, birthEvent.id));
+    // Attache un média au décès
+    await createMedia(db, {
+      eventId: deathEvent.id,
+      filename: "deces.png",
+      originalName: "deces.png",
+      mimeType: "image/png",
+      size: 42,
+    });
+
+    await updatePerson(db, person.id, { birthDate: null, deathDate: null });
+
+    const updatedBirth = await getEventById(db, birthEvent.id);
+    expect(updatedBirth.eventDate).toBeNull();
+    expect(updatedBirth.place).toBe("Rennes");
+
+    const updatedDeath = await getEventById(db, deathEvent.id);
+    expect(updatedDeath.eventDate).toBeNull();
+    expect(await listMediaByEvent(db, deathEvent.id)).toHaveLength(1);
+
+    const facts = await listCanonicalFamilyFacts(db);
+    const birthFact = facts.find((f) => f.identity === `person:${person.id}:naissance`);
+    expect(birthFact?.date).toBeNull();
+    expect(birthFact?.place).toBe("Rennes");
+  });
+
+  it("ne touche pas un événement manuel quand aucune date n'est effacée", async () => {
+    const person = await createPerson(db, { firstName: "Paul", lastName: "SansDate" });
+    await createEvent(db, { personId: person.id, type: "naissance", eventDate: "1920" });
+
+    await updatePerson(db, person.id, { firstName: "Paul-Henri" });
+    const events = await listEventsByPerson(db, person.id);
+    expect(events).toHaveLength(1);
+    expect(events[0].eventDate).toBe("1920");
+  });
+});
+
+describe("deletePerson — purge physique médias & unions orphelines", () => {
+  let db: Database;
+  let uploadDir: string;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    uploadDir = await mkdtemp(join(tmpdir(), "testvibe-person-media-"));
+  });
+
+  it("purge les fichiers directs et d'événements, tolère ENOENT et supprime uniquement les unions orphelines", async () => {
+    try {
+      const target = await createPerson(db, { firstName: "Alice", lastName: "Delete" });
+      const survivor = await createPerson(db, { firstName: "Bob", lastName: "Keep" });
+      const other = await createPerson(db, { firstName: "Eve", lastName: "Third" });
+
+      const ev = await createEvent(db, { personId: target.id, type: "libre", label: "Doc" });
+      const directFile = "direct-1.png";
+      const eventFile = "event-1.png";
+      const missingFile = "already-gone.png";
+      await writeFile(join(uploadDir, directFile), "img-direct");
+      await writeFile(join(uploadDir, eventFile), "img-event");
+
+      await createMedia(db, {
+        personId: target.id,
+        filename: directFile,
+        originalName: directFile,
+        mimeType: "image/png",
+        size: 10,
+      });
+      await createMedia(db, {
+        eventId: ev.id,
+        filename: eventFile,
+        originalName: eventFile,
+        mimeType: "image/png",
+        size: 9,
+      });
+      await createMedia(db, {
+        personId: target.id,
+        filename: missingFile,
+        originalName: missingFile,
+        mimeType: "image/png",
+        size: 5,
+      });
+
+      const soloUnion = await createUnion(db, { type: "libre", personIds: [target.id] });
+      const sharedUnion = await createUnion(db, { type: "mariage", personIds: [target.id, survivor.id] });
+      const thirdEvent = await createEvent(db, {
+        personId: other.id,
+        unionId: soloUnion.id,
+        type: "libre",
+        label: "Lien",
+      });
+
+      await deletePerson(db, target.id, { uploadDir });
+
+      await expect(getPersonById(db, target.id)).rejects.toBeInstanceOf(NotFoundError);
+      expect(await listMediaByPerson(db, target.id)).toHaveLength(0);
+      expect(await listMediaByEvent(db, ev.id)).toHaveLength(0);
+      expect(await readdir(uploadDir)).toEqual([]);
+
+      await expect(getUnionById(db, soloUnion.id)).rejects.toBeInstanceOf(NotFoundError);
+      expect((await getEventById(db, thirdEvent.id)).unionId).toBeNull();
+
+      const remainingShared = await getUnionById(db, sharedUnion.id);
+      expect(remainingShared.personIds).toEqual([survivor.id]);
+      expect(await db.select().from(unions).where(eq(unions.id, sharedUnion.id))).toHaveLength(1);
+      expect(await db.select().from(unionPartner).where(eq(unionPartner.unionId, sharedUnion.id))).toHaveLength(1);
+    } finally {
+      await rm(uploadDir, { recursive: true, force: true });
+    }
+  });
+
+  it("restaure les fichiers en quarantaine si la transaction SQLite échoue", async () => {
+    try {
+      const target = await createPerson(db, { firstName: "Rollback", lastName: "Person" });
+      const filename = "keep-on-fail.png";
+      await writeFile(join(uploadDir, filename), "content");
+      await createMedia(db, {
+        personId: target.id,
+        filename,
+        originalName: filename,
+        mimeType: "image/png",
+        size: 7,
+      });
+
+      const before = await genealogyState(db);
+      await db.run(sql.raw("CREATE TRIGGER fail_person_delete BEFORE DELETE ON person BEGIN SELECT RAISE(FAIL, 'boom'); END"));
+
+      await expect(deletePerson(db, target.id, { uploadDir })).rejects.toThrow();
+
+      await expect(access(join(uploadDir, filename))).resolves.toBeUndefined();
+      expect(await readdir(uploadDir)).toEqual([filename]);
+      expect(await genealogyState(db)).toEqual(before);
+    } finally {
+      await rm(uploadDir, { recursive: true, force: true });
+    }
   });
 });

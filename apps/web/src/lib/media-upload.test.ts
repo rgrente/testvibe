@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { detectMediaType, hasSingleAttachment } from "./media-upload.js";
+import {
+  MAX_ANIMATED_PAGES,
+  MAX_DIMENSION_PX,
+  detectMediaType,
+  hasSingleAttachment,
+  sanitizeMediaUpload,
+} from "./media-upload.js";
 
 function validPdf(): Buffer {
   const header = "%PDF-1.4\n";
@@ -76,5 +82,72 @@ describe("media upload validation", () => {
     expect(hasSingleAttachment(1, 2)).toBe(false);
     expect(hasSingleAttachment(null, null)).toBe(false);
     expect(hasSingleAttachment(Number.NaN, null)).toBe(false);
+  });
+
+  it("strips EXIF GPS/camera metadata and bakes Orientation on single-frame JPEG uploads", async () => {
+    const withExif = await sharp({
+      create: { width: 8, height: 4, channels: 3, background: "#336699" },
+    })
+      .jpeg()
+      .withMetadata({
+        orientation: 6,
+        exif: {
+          IFD0: { Make: "SecretCam", Model: "Tracker9000" },
+          IFD3: { GPSLatitudeRef: "N", GPSLongitudeRef: "E" },
+        },
+      })
+      .toBuffer();
+
+    const originalMeta = await sharp(withExif).metadata();
+    expect(originalMeta.exif).toBeDefined();
+    expect(originalMeta.orientation).toBe(6);
+
+    const sanitized = await sanitizeMediaUpload(withExif);
+    expect(sanitized).not.toBeNull();
+    expect(sanitized!.mimeType).toBe("image/jpeg");
+    expect(sanitized!.extension).toBe("jpg");
+
+    const sanitizedMeta = await sharp(sanitized!.buffer).metadata();
+    expect(sanitizedMeta.exif).toBeUndefined();
+    expect(sanitizedMeta.orientation).toBeUndefined();
+    expect(sanitizedMeta.width).toBe(4);
+    expect(sanitizedMeta.height).toBe(8);
+    expect(sanitized!.buffer.includes(Buffer.from("SecretCam"))).toBe(false);
+    expect(sanitized!.buffer.includes(Buffer.from("Tracker9000"))).toBe(false);
+  });
+
+  it("rejects images exceeding dimension or pixel bounds", async () => {
+    const tooWide = await sharp({
+      create: { width: MAX_DIMENSION_PX + 1, height: 1, channels: 3, background: "#000000" },
+    })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    await expect(sanitizeMediaUpload(tooWide)).resolves.toBeNull();
+
+    const tooManyPixels = await sharp({
+      create: { width: 8001, height: 8001, channels: 3, background: "#000000" },
+    })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    await expect(sanitizeMediaUpload(tooManyPixels)).resolves.toBeNull();
+  });
+
+  it("rejects animated images exceeding MAX_ANIMATED_PAGES", async () => {
+    const frameCount = MAX_ANIMATED_PAGES + 1;
+    const raw = Buffer.alloc(frameCount * 4);
+    for (let i = 0; i < frameCount; i += 1) {
+      raw[i * 4] = i % 256;
+      raw[i * 4 + 1] = (i * 3) % 256;
+      raw[i * 4 + 2] = (i * 7) % 256;
+      raw[i * 4 + 3] = 255;
+    }
+    const tallStrip = await sharp(raw, {
+      raw: { width: 1, height: frameCount, channels: 4, pageHeight: 1 },
+    })
+      .gif()
+      .toBuffer();
+    const meta = await sharp(tallStrip, { animated: true }).metadata();
+    expect(meta.pages).toBe(frameCount);
+    await expect(sanitizeMediaUpload(tallStrip)).resolves.toBeNull();
   });
 });

@@ -14,9 +14,13 @@ interface PersonMediaPageProps {
   params: Promise<{ id: string }>;
 }
 
+function visibilityBadgeLabel(visibility: string | null | undefined): string {
+  return (visibility ?? "public") === "public" ? "Public" : "Masqué";
+}
+
 /**
  * Page d'administration des médias d'une personne.
- * Phase 5 (tâche #24) : upload de photos/documents + liste + suppression.
+ * Upload, aperçu et suppression accessibles au tactile et au clavier.
  */
 export default async function PersonMediaPage({ params }: PersonMediaPageProps) {
   const { id: idStr } = await params;
@@ -37,42 +41,79 @@ export default async function PersonMediaPage({ params }: PersonMediaPageProps) 
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold text-slate-900">
           Médias — {person.firstName} {person.lastName}
         </h1>
         <Link
           href={`/admin/persons/${id}/edit`}
-          className="text-sm text-slate-500 hover:text-slate-800 underline"
+          className="inline-flex min-h-11 items-center text-sm text-slate-600 underline hover:text-slate-900"
         >
           ← Retour à la fiche
         </Link>
       </div>
 
       {/* Formulaire d'upload */}
-      <section className="mb-8 rounded-lg border border-slate-200 p-6">
-        <h2 className="mb-4 font-semibold text-slate-800">Ajouter un média</h2>
-        <MediaUploadForm personId={id} onUploadSuccess={() => {}} />
+      <section className="mb-8 rounded-[var(--radius-card)] border border-slate-200 bg-[var(--color-surface)] p-6">
+        <h2
+          id="media-upload-heading"
+          tabIndex={-1}
+          className="mb-4 font-semibold text-slate-900"
+        >
+          Ajouter un média
+        </h2>
+        <MediaUploadForm personId={id} />
       </section>
 
       {/* Photos */}
       {photos.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-3 font-semibold text-slate-800">Photos ({photos.length})</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+          <h2
+            id="media-photos-heading"
+            tabIndex={-1}
+            className="mb-3 font-semibold text-slate-900"
+          >
+            Photos ({photos.length})
+          </h2>
+          <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
             {photos.map((m) => (
-              <div key={m.id} className="group relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                <Image
-                  src={`/api/media/${m.filename}`}
-                  alt={m.originalName}
-                  fill
-                  className="object-cover"
-                  sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw"
-                />
-                <div className="absolute inset-0 flex items-end justify-center bg-linear-to-t from-black/50 to-transparent opacity-0 transition-opacity group-hover:opacity-100 pb-2">
-                  <MediaDeleteButton mediaId={m.id} filename={m.filename} />
+              <article
+                key={m.id}
+                className="flex flex-col overflow-hidden rounded-[var(--radius-card)] border border-slate-200 bg-[var(--color-surface)]"
+              >
+                <div className="relative aspect-square bg-slate-100">
+                  <Image
+                    src={`/api/media/${m.filename}`}
+                    alt={m.originalName}
+                    fill
+                    className="object-cover"
+                    sizes="(max-width: 359px) 100vw, (max-width: 639px) 50vw, 33vw"
+                  />
+                  <span className="absolute left-2 top-2 rounded-sm bg-white/95 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 shadow-xs">
+                    {visibilityBadgeLabel(m.visibility)}
+                  </span>
                 </div>
-              </div>
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-2.5 py-1.5">
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-xs font-medium text-slate-800"
+                      title={m.originalName}
+                    >
+                      {m.originalName}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      {(m.size / 1024).toFixed(0)} Ko
+                    </p>
+                  </div>
+                  <MediaDeleteButton
+                    mediaId={m.id}
+                    filename={m.filename}
+                    originalName={m.originalName}
+                    sizeBytes={m.size}
+                    focusAfterDeleteId={photos.length > 1 ? "media-photos-heading" : "media-upload-heading"}
+                  />
+                </div>
+              </article>
             ))}
           </div>
         </section>
@@ -81,27 +122,49 @@ export default async function PersonMediaPage({ params }: PersonMediaPageProps) 
       {/* Documents */}
       {docs.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-3 font-semibold text-slate-800">Documents ({docs.length})</h2>
-          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          <h2
+            id="media-docs-heading"
+            tabIndex={-1}
+            className="mb-3 font-semibold text-slate-900"
+          >
+            Documents ({docs.length})
+          </h2>
+          <ul className="divide-y divide-slate-200 rounded-[var(--radius-card)] border border-slate-200 bg-[var(--color-surface)]">
             {docs.map((m) => (
-              <li key={m.id} className="flex items-center justify-between px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="text-xl">📄</span>
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">{m.originalName}</p>
-                    <p className="text-xs text-slate-500">{(m.size / 1024).toFixed(0)} Ko</p>
+              <li
+                key={m.id}
+                className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span aria-hidden="true" className="text-xl">📄</span>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-sm font-medium text-slate-800"
+                      title={m.originalName}
+                    >
+                      {m.originalName}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {(m.size / 1024).toFixed(0)} Ko · {visibilityBadgeLabel(m.visibility)}
+                    </p>
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex shrink-0 gap-2">
                   <a
                     href={`/api/media/${m.filename}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-sm border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50"
+                    className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-md)] border border-slate-300 bg-[var(--color-surface)] px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 sm:text-sm"
                   >
                     Ouvrir
                   </a>
-                  <MediaDeleteButton mediaId={m.id} filename={m.filename} />
+                  <MediaDeleteButton
+                    mediaId={m.id}
+                    filename={m.filename}
+                    originalName={m.originalName}
+                    sizeBytes={m.size}
+                    focusAfterDeleteId={docs.length > 1 ? "media-docs-heading" : "media-upload-heading"}
+                  />
                 </div>
               </li>
             ))}
@@ -110,7 +173,14 @@ export default async function PersonMediaPage({ params }: PersonMediaPageProps) 
       )}
 
       {medias.length === 0 && (
-        <p className="text-sm text-slate-500">Aucun média associé à cette personne.</p>
+        <div className="rounded-[var(--radius-card)] border border-dashed border-slate-300 bg-slate-50/60 px-4 py-8 text-center">
+          <p className="text-sm font-medium text-slate-800">
+            Aucun média associé à {person.firstName} {person.lastName}
+          </p>
+          <p className="mt-1 text-xs text-slate-600">
+            Ajoutez une photo ou un document PDF à l’aide du formulaire ci-dessus.
+          </p>
+        </div>
       )}
     </main>
   );

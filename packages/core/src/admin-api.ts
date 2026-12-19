@@ -11,6 +11,7 @@
  * apps/web n'appelle jamais @testvibe/db directement — toute la
  * logique métier reste dans packages/core.
  */
+import { join } from "node:path";
 import { db as defaultDb } from "@testvibe/db";
 import type {
   Person,
@@ -81,8 +82,14 @@ export async function adminUpdatePerson(
   return runExclusiveGenealogyOperation(() => updatePerson(defaultDb, id, input));
 }
 
+function defaultUploadDir(): string {
+  return process.env.UPLOAD_DIR ?? join(process.cwd(), "uploads");
+}
+
 export async function adminDeletePerson(id: number): Promise<void> {
-  return runExclusiveGenealogyOperation(() => deletePerson(defaultDb, id));
+  return runExclusiveGenealogyOperation(() =>
+    deletePerson(defaultDb, id, { uploadDir: defaultUploadDir() }),
+  );
 }
 
 // ─── Union ────────────────────────────────────────────────────────────────────
@@ -181,7 +188,9 @@ export async function adminUpdateEvent(id: number, input: Partial<EventInput>): 
 }
 
 export async function adminDeleteEvent(id: number): Promise<void> {
-  return runExclusiveGenealogyOperation(() => deleteEvent(defaultDb, id));
+  return runExclusiveGenealogyOperation(() =>
+    deleteEvent(defaultDb, id, { uploadDir: defaultUploadDir() }),
+  );
 }
 
 // ─── Media ────────────────────────────────────────────────────────────────────
