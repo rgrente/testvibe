@@ -1,5 +1,5 @@
 import type { FamilyFact, Media, Person } from "@testvibe/core";
-import { formatFamilyDate } from "@testvibe/core";
+import { formatFamilyDate, inferDisplayLivingStatus } from "@testvibe/core";
 import Link from "next/link";
 import type { PersonRelations } from "../lib/person-relations";
 import { PersonPhoto } from "./PersonPhoto";
@@ -69,12 +69,33 @@ function RelationGroup({ title, items }: { title: string; items: PersonRelations
   );
 }
 
+function livingStatusBadge(person: Person): { label: string; className: string } {
+  const status = inferDisplayLivingStatus(person);
+  if (status === "deceased") {
+    return {
+      label: "Décédé·e",
+      className: "rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-slate-700",
+    };
+  }
+  if (status === "unknown") {
+    return {
+      label: "Inconnu",
+      className: "rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-amber-900",
+    };
+  }
+  return {
+    label: "Vivant·e",
+    className: "rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-emerald-800",
+  };
+}
+
 export function PersonProfile({ person, facts, medias, relations }: PersonProfileProps) {
   const birth = facts.find((fact) => fact.category === "naissance");
   const death = facts.find((fact) => fact.category === "décès");
   const photos = medias.filter((media) => media.mimeType.startsWith("image/"));
   const documents = medias.filter((media) => !media.mimeType.startsWith("image/"));
   const hasRelations = relations.parents.length + relations.partners.length + relations.children.length > 0;
+  const statusBadge = livingStatusBadge(person);
 
   return (
     <article data-testid="person-profile" className="mx-auto w-full max-w-[420px] overflow-hidden bg-white text-slate-950 sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-sm">
@@ -108,7 +129,7 @@ export function PersonProfile({ person, facts, medias, relations }: PersonProfil
           <div className="flex justify-between gap-4 border-b border-slate-100 px-3 py-3"><dt className="text-slate-600">Nom de naissance</dt><dd className="text-right font-medium">{person.birthName ?? "Non renseigné"}</dd></div>
           <div className="flex justify-between gap-4 border-b border-slate-100 px-3 py-3"><dt className="text-slate-600">Naissance</dt><dd className="text-right family-tree-mono text-xs">{dateAndPlace(person.birthDate, birth?.place ?? null)}</dd></div>
           {person.deathDate && <div className="flex justify-between gap-4 border-b border-slate-100 px-3 py-3"><dt className="text-slate-600">Décès</dt><dd className="text-right family-tree-mono text-xs">{dateAndPlace(person.deathDate, death?.place ?? null)}</dd></div>}
-          <div className="flex justify-between gap-4 px-3 py-3"><dt className="text-slate-600">Statut</dt><dd className="rounded-md bg-emerald-50 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-emerald-800">{person.deathDate ? "Décédé·e" : "Vivant"}</dd></div>
+          <div className="flex justify-between gap-4 px-3 py-3"><dt className="text-slate-600">Statut</dt><dd className={statusBadge.className}>{statusBadge.label}</dd></div>
         </dl>
       </section>
 

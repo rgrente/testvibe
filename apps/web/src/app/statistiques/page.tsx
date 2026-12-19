@@ -1,3 +1,4 @@
+import "@/lib/web-privacy-cache";
 import { getFamilyStatisticsForWeb, type FamilyStatistics, type RankedStatistic } from "@testvibe/core";
 
 export const dynamic = "force-dynamic";

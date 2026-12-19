@@ -24,7 +24,11 @@ export async function createEventAction(formData: FormData) {
   const lngStr = formData.get("longitude")?.toString().trim();
   const latitude = latStr ? Number(latStr) : null;
   const longitude = lngStr ? Number(lngStr) : null;
-  const visibility = formData.get("visibility")?.toString() as "public" | "family" | "private" | undefined;
+  const rawVisibility = formData.get("visibility")?.toString();
+  const visibility =
+    rawVisibility === "public" || rawVisibility === "family" || rawVisibility === "private"
+      ? rawVisibility
+      : undefined;
 
   if (!personId || !type) {
     redirect(`/admin/persons/${personId}/events?error=champs_requis`);
@@ -70,7 +74,11 @@ export async function updateEventAction(formData: FormData) {
   const lngStr = formData.get("longitude")?.toString().trim();
   const latitude = latStr ? Number(latStr) : null;
   const longitude = lngStr ? Number(lngStr) : null;
-  const visibility = formData.get("visibility")?.toString() as "public" | "family" | "private" | undefined;
+  const rawVisibility = formData.get("visibility")?.toString();
+  const visibility =
+    rawVisibility === "public" || rawVisibility === "family" || rawVisibility === "private"
+      ? rawVisibility
+      : undefined;
 
   if (!id || !personId || !type) {
     redirect(`/admin/persons/${personId}/events?error=champs_requis`);

@@ -140,33 +140,39 @@ describe("GET /api/media/[filename]", () => {
     vi.spyOn(mediaFileOps, "existsSync").mockImplementation(() => state.exists);
   });
 
-  it("returns the same 404 for hidden, unknown, orphaned, and absent files", async () => {
+  it("returns the same non-cacheable 404 for hidden, unknown, orphaned, and absent files", async () => {
+    state.verifySession = false;
     for (const filename of ["hidden.png", "unknown.png", "orphan.png"]) {
       core.getMediaForWebByFilename.mockRejectedValueOnce(new Error("not visible"));
       const response = await GET(new Request(`https://family.example/api/media/${filename}`) as never, {
         params: Promise.resolve({ filename }),
       });
       expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     }
     state.exists = false;
     const absent = await GET(new Request("https://family.example/api/media/known.png") as never, {
       params: Promise.resolve({ filename: "known.png" }),
     });
     expect(absent.status).toBe(404);
+    expect(absent.headers.get("cache-control")).toBe("private, no-store");
+    expect(absent.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  it("serves an authorised file without shared caching", async () => {
+  it("serves an authorised public file with short-term public caching and security headers", async () => {
     const response = await GET(new Request("https://family.example/api/media/known.png") as never, {
       params: Promise.resolve({ filename: "known.png" }),
     });
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300, must-revalidate");
+    expect(response.headers.get("vary")).toBeNull();
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toBe("sandbox");
     expect(response.headers.get("content-type")).toBe("image/png");
   });
 
-  it("includes nosniff and sandbox headers when serving a PDF", async () => {
+  it("includes nosniff, sandbox, and public Cache-Control headers when serving a public PDF", async () => {
     core.getMediaForWebByFilename.mockResolvedValueOnce({
       id: 8,
       filename: "acte.pdf",
@@ -177,12 +183,13 @@ describe("GET /api/media/[filename]", () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/pdf");
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300, must-revalidate");
+    expect(response.headers.get("vary")).toBeNull();
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toBe("sandbox");
   });
 
-  it("serves protected media to an authenticated admin", async () => {
+  it("serves protected media to an authenticated admin with private no-store and Vary: Cookie", async () => {
     core.getMediaForWebByFilename.mockRejectedValueOnce(new Error("not public"));
     core.adminGetMediaByFilename.mockResolvedValueOnce({
       id: 7,
@@ -197,6 +204,9 @@ describe("GET /api/media/[filename]", () => {
     expect(response.status).toBe(200);
     expect(core.adminGetMediaByFilename).toHaveBeenCalledWith("known.png");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("vary")).toBe("Cookie");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-security-policy")).toBe("sandbox");
   });
 
   it("returns a uniform non-cacheable 404 for protected media without an admin session", async () => {

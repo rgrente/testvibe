@@ -155,7 +155,7 @@ export async function createPersonInTransaction(db: Database, input: PersonInput
       deathDate,
       gender: input.gender ?? null,
       livingStatus: input.livingStatus ?? null,
-      visibility: input.visibility ?? "public",
+      visibility: input.visibility === undefined ? "public" : input.visibility,
     })
     .returning();
   await syncBiographicalEvents(db, row.id, birthDate, deathDate);

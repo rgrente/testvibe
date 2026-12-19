@@ -59,25 +59,33 @@ export async function GET(
   const safe = filename.replace(/[^a-zA-Z0-9.\-_]/g, "");
   if (safe !== filename) return mediaNotFound();
   let metadata;
+  let isPublic = false;
   try {
-    metadata = await adminVerifySession(sessionToken(request))
-      ? await mediaFileOps.getMediaByFilename(safe)
-      : await mediaFileOps.getPublicMedia(safe);
+    metadata = await mediaFileOps.getPublicMedia(safe);
+    isPublic = true;
   } catch {
-    return mediaNotFound();
+    const authenticated = await adminVerifySession(sessionToken(request));
+    if (!authenticated) return mediaNotFound();
+    try {
+      metadata = await mediaFileOps.getMediaByFilename(safe);
+    } catch {
+      return mediaNotFound();
+    }
   }
   const filePath = join(/* turbopackIgnore: true */ UPLOAD_DIR, safe);
   if (!mediaFileOps.existsSync(/* turbopackIgnore: true */ filePath)) return mediaNotFound();
   const stream = createReadStream(/* turbopackIgnore: true */ filePath);
   const webStream = Readable.toWeb(stream) as ReadableStream;
-  return new NextResponse(webStream, {
-    headers: {
-      "Content-Type": metadata.mimeType,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "sandbox",
-    },
-  });
+  const headers: Record<string, string> = {
+    "Content-Type": metadata.mimeType,
+    "Cache-Control": isPublic ? "public, max-age=300, must-revalidate" : "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+  };
+  if (!isPublic) {
+    headers.Vary = "Cookie";
+  }
+  return new NextResponse(webStream, { headers });
 }
 
 /**

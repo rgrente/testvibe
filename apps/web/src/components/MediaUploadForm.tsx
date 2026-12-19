@@ -111,7 +111,7 @@ export function MediaUploadForm({ personId }: MediaUploadFormProps) {
           disabled={isUploading}
           className="block min-h-11 w-full rounded-[var(--radius-md)] border border-slate-300 bg-[var(--color-surface)] px-3 py-2 text-base text-slate-900 sm:text-sm disabled:opacity-60"
         >
-          <option value="public">Public (visible sur la fiche publique)</option>
+          <option value="public">Public (visible sur le site)</option>
           <option value="family">Famille (masqué en consultation publique)</option>
           <option value="private">Privé (administration uniquement)</option>
         </select>

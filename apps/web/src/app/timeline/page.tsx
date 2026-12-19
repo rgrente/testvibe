@@ -1,3 +1,4 @@
+import "@/lib/web-privacy-cache";
 import { getComparativeTimelineForWeb, getFamilyTreeForWeb, listAllPersonsForWeb } from "@testvibe/core";
 import { ComparativeTimeline } from "../../components/ComparativeTimeline";
 import { TimelineControls } from "../../components/TimelineControls";

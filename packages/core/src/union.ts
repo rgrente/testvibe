@@ -2,7 +2,7 @@
  * Opérations CRUD pures pour l'entité Union (couple), incluant la
  * gestion de la table de jonction `union_partner` (personnes liées).
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { unions, unionPartner, person, type Database } from "@testvibe/db";
 import type { Union, UnionInput } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
@@ -19,9 +19,21 @@ function normalizeDateField(value: string | null | undefined, fieldName: string)
 }
 
 async function assertPersonsExist(db: Database, personIds: number[]): Promise<void> {
+  const uniqueIds = [...new Set(personIds)];
+  const existingIds = new Set<number>();
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+    const rows = await db
+      .select({ id: person.id })
+      .from(person)
+      .where(inArray(person.id, chunk));
+    for (const row of rows) {
+      existingIds.add(row.id);
+    }
+  }
   for (const id of personIds) {
-    const [row] = await db.select().from(person).where(eq(person.id, id));
-    if (!row) {
+    if (!existingIds.has(id)) {
       throw new ValidationError(`personIds fait référence à une Person inexistante : ${id}`);
     }
   }
@@ -100,8 +112,28 @@ export async function getUnionById(db: Database, id: number): Promise<Union> {
 }
 
 export async function listUnions(db: Database): Promise<Union[]> {
-  const rows = await db.select().from(unions);
-  return Promise.all(rows.map((row) => loadUnion(db, row.id)));
+  const unionRows = await db.select().from(unions);
+  if (unionRows.length === 0) return [];
+  const partnerRows = await db.select().from(unionPartner);
+  const partnersByUnion = new Map<number, number[]>();
+  for (const partner of partnerRows) {
+    const list = partnersByUnion.get(partner.unionId);
+    if (list) {
+      list.push(partner.personId);
+    } else {
+      partnersByUnion.set(partner.unionId, [partner.personId]);
+    }
+  }
+  return unionRows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    place: row.place,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    personIds: partnersByUnion.get(row.id) ?? [],
+  }));
 }
 
 export async function updateUnion(
