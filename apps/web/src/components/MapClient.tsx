@@ -408,7 +408,7 @@ export default function MapClient({
 
       {/* Liste textuelle accessible */}
       <section>
-        <h2 className="mb-2 font-semibold text-slate-800">
+        <h2 className="mb-4 font-semibold text-slate-800">
           Liste des événements ({filtered.length})
         </h2>
         {filtered.length === 0 ? (
@@ -418,33 +418,38 @@ export default function MapClient({
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             {filtered.map((loc) => (
-              <li key={loc.eventId} className="px-4 py-2">
-                <span className="font-medium text-slate-900">
-                  {loc.personName}
-                </span>
-                <span className="ml-2 text-sm text-slate-600">
-                  {getMapLocationTypeLabel(loc)}
-                </span>
-                <span className="ml-1 text-sm text-slate-600">
-                  ({formatFamilyDate(loc.eventDate)})
-                </span>
-                <span className="ml-1 text-sm text-slate-600">— </span>
-                <span
-                  data-testid="map-location-place"
-                  style={{
-                    color: "#15181c",
-                    font: "400 11.5px var(--font-instrument-sans), 'Instrument Sans', sans-serif",
-                  }}
-                >
-                  {loc.place}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleFocusLocation(loc)}
-                  className="ml-2 min-h-11 rounded-[var(--radius-sm)] px-2 text-xs text-blue-700 underline hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
-                >
-                  Voir sur la carte
-                </button>
+              <li
+                key={loc.eventId}
+                className="flex items-center gap-4 px-4 py-2.5"
+              >
+                <div className="w-24 shrink-0 sm:w-32">
+                  <span
+                    data-testid="map-location-place"
+                    style={{
+                      color: "#15181c",
+                      font: "400 11.5px var(--font-instrument-sans), 'Instrument Sans', sans-serif",
+                    }}
+                  >
+                    {loc.place}
+                  </span>
+                </div>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <p className="min-w-0 text-sm text-slate-600">
+                    <span className="font-medium text-slate-900">
+                      {loc.personName}
+                    </span>
+                    {" · "}
+                    <span>{getMapLocationTypeLabel(loc)}</span>{" "}
+                    <span>({formatFamilyDate(loc.eventDate)})</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleFocusLocation(loc)}
+                    className="min-h-11 shrink-0 rounded-[var(--radius-sm)] px-2 text-xs text-blue-700 underline hover:bg-[var(--color-canvas)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                  >
+                    Voir sur la carte
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
