@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { File as NodeFile } from "node:buffer";
+import sharp from "sharp";
 
 const state = vi.hoisted(() => ({
   files: new Set<string>(),
@@ -29,7 +30,7 @@ const disk = vi.hoisted(() => ({
     state.files.delete(from);
     state.files.add(to);
   }),
-  writeFile: vi.fn(async (path: string) => {
+  writeFile: vi.fn(async (path: string, _data?: Buffer | Uint8Array | string) => {
     if (state.partialWrite) state.files.add(path);
     if (state.failWrite) throw new Error("disk failure");
     state.files.add(path);
@@ -165,6 +166,46 @@ describe("POST /api/media/upload", () => {
     expect(response.status).toBe(503);
     expect(state.files).toContain(staged);
     expect(disk.unlink).not.toHaveBeenCalled();
+    expect(core.adminCreateMedia).not.toHaveBeenCalled();
+  });
+
+  it("writes the EXIF-stripped buffer and persists its sanitized size", async () => {
+    const withExif = await sharp({
+      create: { width: 8, height: 4, channels: 3, background: "#336699" },
+    })
+      .jpeg()
+      .withMetadata({
+        orientation: 6,
+        exif: {
+          IFD0: { Make: "SecretCam" },
+          IFD3: { GPSLatitudeRef: "N" },
+        },
+      })
+      .toBuffer();
+
+    const response = await POST(uploadRequest({ contents: withExif }) as never);
+    expect(response.status).toBe(201);
+    const written = disk.writeFile.mock.calls[0]?.[1] as Buffer;
+    expect(Buffer.isBuffer(written)).toBe(true);
+    expect(written.includes(Buffer.from("SecretCam"))).toBe(false);
+    const writtenMeta = await sharp(written).metadata();
+    expect(writtenMeta.exif).toBeUndefined();
+    expect(writtenMeta.orientation).toBeUndefined();
+    expect(core.adminCreateMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ size: written.length, mimeType: "image/jpeg" }),
+    );
+  });
+
+  it("rejects an oversized dimension image with 400 without writing to disk", async () => {
+    const tooWide = await sharp({
+      create: { width: 12001, height: 1, channels: 3, background: "#000000" },
+    })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+
+    const response = await POST(uploadRequest({ contents: tooWide }) as never);
+    expect(response.status).toBe(400);
+    expect(disk.writeFile).not.toHaveBeenCalled();
     expect(core.adminCreateMedia).not.toHaveBeenCalled();
   });
 });

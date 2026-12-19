@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { authorizeMutationRequest } from "@/lib/session";
-import { detectMediaType, hasSingleAttachment } from "@/lib/media-upload";
+import { hasSingleAttachment, sanitizeMediaUpload } from "@/lib/media-upload";
 import { recoverMediaArtifacts } from "@/lib/media-recovery";
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), "uploads");
@@ -78,25 +78,28 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const detected = await detectMediaType(buffer);
-    if (!detected) {
+    const sanitized = await sanitizeMediaUpload(buffer);
+    if (!sanitized) {
       return NextResponse.json({ error: "Contenu de fichier non supporté." }, { status: 400 });
+    }
+    if (sanitized.buffer.length > MAX_SIZE) {
+      return NextResponse.json({ error: "Fichier trop volumineux (max 20 Mo)." }, { status: 400 });
     }
 
     // Generate unique filename to avoid collisions
-    const filename = `${randomUUID()}.${detected.extension}`;
+    const filename = `${randomUUID()}.${sanitized.extension}`;
     const finalPath = join(/* turbopackIgnore: true */ UPLOAD_DIR, filename);
     filePath = join(/* turbopackIgnore: true */ UPLOAD_DIR, `.uploading-pending-${filename}`);
 
-    await uploadFileOps.writeFile(filePath, buffer);
+    await uploadFileOps.writeFile(filePath, sanitized.buffer);
 
     const media = await adminCreateMedia({
       personId,
       eventId,
       filename,
       originalName: file.name,
-      mimeType: detected.mimeType,
-      size: buffer.length,
+      mimeType: sanitized.mimeType,
+      size: sanitized.buffer.length,
       visibility,
     });
     metadataCommitted = true;
