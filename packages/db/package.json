@@ -10,6 +10,7 @@
     "lint": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "migrate": "tsx src/migrate.ts",
+    "audit:dates": "tsx src/date-audit-cli.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

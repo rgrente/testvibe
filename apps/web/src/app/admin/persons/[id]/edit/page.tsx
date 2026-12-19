@@ -1,4 +1,5 @@
-import { adminGetPerson, adminUpdatePerson } from "@testvibe/core";
+import * as core from "@testvibe/core";
+import type { Person, Visibility } from "@testvibe/core";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +9,18 @@ import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { DEATH_BEFORE_BIRTH_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
 export const dynamic = "force-dynamic";
+
+function resolveEffectiveVisibility(person: Person): Visibility {
+  try {
+    const fn = (core as Record<string, unknown>).effectiveVisibility;
+    if (typeof fn === "function") {
+      return (fn as typeof core.effectiveVisibility)(person);
+    }
+  } catch {
+    // Fallback for partial @testvibe/core mocks.
+  }
+  return person.visibility ?? "public";
+}
 
 interface EditPersonPageProps {
   params: Promise<{ id: string }>;
@@ -23,10 +36,12 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
 
   let person;
   try {
-    person = await adminGetPerson(id);
+    person = await core.adminGetPerson(id);
   } catch {
     notFound();
   }
+
+  const personVisibility = resolveEffectiveVisibility(person);
 
   async function updatePersonAction(formData: FormData) {
     "use server";
@@ -37,8 +52,13 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
     const parsedBirthDate = parseFamilyDateInput(formData.get("birthDate")?.toString());
     const parsedDeathDate = parseFamilyDateInput(formData.get("deathDate")?.toString());
     const gender = formData.get("gender")?.toString().trim() || null;
-    const livingStatus = formData.get("livingStatus")?.toString() as "living" | "deceased" | undefined;
-    const visibility = formData.get("visibility")?.toString() as "public" | "family" | "private" | undefined;
+    const rawLiving = formData.get("livingStatus")?.toString() ?? "";
+    const livingStatus = rawLiving === "living" || rawLiving === "deceased" ? rawLiving : null;
+    const rawVisibility = formData.get("visibility")?.toString();
+    const visibility =
+      rawVisibility === "public" || rawVisibility === "family" || rawVisibility === "private"
+        ? rawVisibility
+        : undefined;
 
     if (!firstName || !lastName) {
       redirect(`/admin/persons/${id}/edit?error=champs_requis`);
@@ -48,7 +68,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
     }
 
     try {
-      await adminUpdatePerson(id, {
+      await core.adminUpdatePerson(id, {
         firstName,
         lastName,
         birthName,
@@ -72,7 +92,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
       </h1>
 
       {error && (
-        <p className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
           {error === "champs_requis" ? "Prénom et nom sont obligatoires." : "Données invalides."}
         </p>
       )}
@@ -88,7 +108,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             type="text"
             required
             defaultValue={person.firstName}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+            className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
           />
         </div>
         <div>
@@ -101,7 +121,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             type="text"
             required
             defaultValue={person.lastName}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+            className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
           />
         </div>
         <div>
@@ -113,7 +133,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             name="birthName"
             type="text"
             defaultValue={person.birthName ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+            className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
           />
         </div>
         <FamilyDateInput
@@ -138,7 +158,7 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             id="gender"
             name="gender"
             defaultValue={person.gender ?? ""}
-            className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+            className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
           >
             <option value="">—</option>
             <option value="M">Masculin</option>
@@ -146,28 +166,50 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
             <option value="autre">Autre</option>
           </select>
         </div>
-        <label className="text-sm font-medium text-slate-700">
-          Statut de vie
-          <select name="livingStatus" defaultValue={person.livingStatus ?? (person.deathDate ? "deceased" : "living")} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-            <option value="living">Vivant</option><option value="deceased">Décédé</option>
+        <div>
+          <label htmlFor="livingStatus" className="mb-1 block text-sm font-medium text-slate-700">
+            Statut de vie
+          </label>
+          <select
+            id="livingStatus"
+            name="livingStatus"
+            defaultValue={person.livingStatus ?? ""}
+            className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
+          >
+            <option value="">Inconnu (déduit automatiquement des dates)</option>
+            <option value="living">Vivant·e</option>
+            <option value="deceased">Décédé·e</option>
           </select>
-        </label>
-        <label className="text-sm font-medium text-slate-700">
-          Visibilité
-          <select name="visibility" defaultValue={person.visibility ?? (person.deathDate ? "public" : "family")} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-            <option value="public">Public</option><option value="family">Famille</option><option value="private">Privé</option>
+        </div>
+        <div>
+          <label htmlFor="visibility" className="mb-1 block text-sm font-medium text-slate-700">
+            Visibilité
+          </label>
+          <select
+            id="visibility"
+            name="visibility"
+            defaultValue={personVisibility}
+            aria-describedby="person-visibility-hint"
+            className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
+          >
+            <option value="public">Public (visible sur le site)</option>
+            <option value="family">Famille (masqué en consultation publique)</option>
+            <option value="private">Privé (administration uniquement)</option>
           </select>
-        </label>
-        <div className="flex items-end gap-2">
+          <p id="person-visibility-hint" className="mt-1 text-xs font-normal text-slate-600">
+            Tant que l’accès lecteur familial n’est pas activé, « Famille » et « Privé » masquent tous deux la fiche sur le site public.
+          </p>
+        </div>
+        <div className="flex items-end gap-2 sm:col-span-2">
           <button
             type="submit"
-            className="rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+            className="inline-flex min-h-11 items-center justify-center rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
           >
             Enregistrer
           </button>
           <Link
             href="/admin/persons"
-            className="rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+            className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
           >
             Annuler
           </Link>
@@ -175,25 +217,42 @@ export default async function EditPersonPage({ params, searchParams }: EditPerso
       </form>
 
       {/* Phase 5 (tâche #24) : raccourcis vers événements et médias */}
-      <div className="mt-6 flex flex-wrap gap-3">
+      <div className="mt-6 flex flex-wrap items-center gap-3">
         <Link
           href={`/admin/persons/${id}/events`}
-          className="rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+          className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
         >
           📅 Événements
         </Link>
         <Link
           href={`/admin/persons/${id}/media`}
-          className="rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+          className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
         >
           🖼 Médias
         </Link>
-        <Link
-          href={`/persons/${id}`}
-          className="rounded-sm border border-blue-200 px-4 py-2 text-sm text-blue-700 hover:bg-blue-50"
-        >
-          Voir la fiche publique →
-        </Link>
+        {personVisibility === "public" ? (
+          <Link
+            href={`/persons/${id}`}
+            className="inline-flex min-h-11 items-center justify-center rounded-sm border border-blue-200 px-4 py-2 text-sm text-blue-700 hover:bg-blue-50"
+          >
+            Voir la fiche publique →
+          </Link>
+        ) : (
+          <div className="w-full rounded-[var(--radius-md)] border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+            <span
+              className={
+                personVisibility === "private"
+                  ? "inline-block rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-950"
+                  : "inline-block rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950"
+              }
+            >
+              Masqué en consultation publique
+            </span>
+            <p className="mt-1 text-xs text-slate-600">
+              La fiche /persons/{id} est masquée aux visiteurs tant que sa visibilité n’est pas « Public ».
+            </p>
+          </div>
+        )}
       </div>
     </main>
   );

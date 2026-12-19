@@ -77,7 +77,8 @@ describe("PersonProfile", () => {
     const identity = screen.getByRole("region", { name: "Identité" });
     expect(within(identity).getByText("Grente")).toBeInTheDocument();
     expect(within(identity).getByText(/Rennes \(35\)/)).toBeInTheDocument();
-    expect(within(identity).getByText("Vivant")).toBeInTheDocument();
+    expect(within(identity).getByText("Vivant·e")).toBeInTheDocument();
+    expect(within(identity).getByText("Vivant·e")).toHaveClass("bg-emerald-50", "text-emerald-800");
 
     const relationsRegion = screen.getByRole("region", { name: "Relations" });
     expect(within(relationsRegion).getByRole("link", { name: /Mathilde Test/ })).toHaveAttribute("href", "/persons/2");
@@ -109,9 +110,52 @@ describe("PersonProfile", () => {
 
     expect(screen.getByText(/Genre non renseigné/)).toBeInTheDocument();
     expect(screen.getByText(/Date non renseignée/)).toBeInTheDocument();
+    const identity = screen.getByRole("region", { name: "Identité" });
+    expect(within(identity).getByText("Inconnu")).toHaveClass("bg-amber-50", "text-amber-900");
     expect(screen.getByText("Aucune relation connue.")).toBeInTheDocument();
     expect(screen.getByText("Aucun média associé.")).toBeInTheDocument();
     expect(screen.getByText("Aucun événement enregistré pour cette personne.")).toBeInTheDocument();
+  });
+
+  it("affiche Décédé·e en ardoise neutre pour les ancêtres anciens et respecte livingStatus explicite", () => {
+    const emptyRelations: PersonRelations = { parents: [], partners: [], children: [] };
+    for (const birthDate of ["1750", "1884-05"]) {
+      const { unmount } = render(
+        <PersonProfile
+          person={{ ...completePerson, id: 10, birthDate, deathDate: null, livingStatus: null }}
+          facts={[]}
+          medias={[]}
+          relations={emptyRelations}
+        />,
+      );
+      const badge = within(screen.getByRole("region", { name: "Identité" })).getByText("Décédé·e");
+      expect(badge).toHaveClass("bg-slate-100", "text-slate-700");
+      expect(badge).not.toHaveClass("bg-emerald-50");
+      unmount();
+    }
+
+    const { unmount } = render(
+      <PersonProfile
+        person={{ ...completePerson, id: 11, birthDate: null, deathDate: null, livingStatus: "living" }}
+        facts={[]}
+        medias={[]}
+        relations={emptyRelations}
+      />,
+    );
+    expect(within(screen.getByRole("region", { name: "Identité" })).getByText("Vivant·e"))
+      .toHaveClass("bg-emerald-50", "text-emerald-800");
+    unmount();
+
+    render(
+      <PersonProfile
+        person={{ ...completePerson, id: 12, birthDate: "2000-01-01", deathDate: null, livingStatus: "deceased" }}
+        facts={[]}
+        medias={[]}
+        relations={emptyRelations}
+      />,
+    );
+    expect(within(screen.getByRole("region", { name: "Identité" })).getByText("Décédé·e"))
+      .toHaveClass("bg-slate-100", "text-slate-700");
   });
 
   it("remplace une image cassée par les initiales, indépendamment de la couleur", () => {

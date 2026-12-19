@@ -15,7 +15,7 @@
  */
 import { db as defaultDb } from "@testvibe/db";
 import type { ComparativeTimelineRow, Person, FamilyFact, FamilyTimelineItem, FamilyAnniversary, UpcomingFamilyAnniversary, Media, MapLocation, Visibility } from "./types.js";
-import { listPersons, getPersonById } from "./person.js";
+import { listPersons } from "./person.js";
 import {
   buildFamilyTree,
   getAncestorIdsFromFiliations,
@@ -23,7 +23,7 @@ import {
   type FamilyTree,
 } from "./tree.js";
 import { listAllEvents } from "./event.js";
-import { listAllMedia } from "./media.js";
+import { getVisibleMediaByFilename, listAllMedia } from "./media.js";
 import { searchPersons } from "./search.js";
 import { projectComparativeTimeline } from "./comparative-timeline.js";
 
@@ -32,10 +32,14 @@ import { calculateFamilyStatistics, type FamilyStatistics } from "./statistics.j
 import { mapLocationsFromFacts, projectFamilyFacts } from "./projection.js";
 import { listUnions } from "./union.js";
 import { listFiliations } from "./filiation.js";
-import { filterPrivacyDataset } from "./privacy.js";
+import { filterPrivacyDataset, type PrivacyDataset } from "./privacy.js";
 import { NotFoundError } from "./errors.js";
 
-async function privacyView(audience: Visibility = "public") {
+export type PrivacyViewCacheWrapper = <TArgs extends unknown[], TResult>(
+  fn: (...args: TArgs) => Promise<TResult>,
+) => (...args: TArgs) => Promise<TResult>;
+
+async function loadPrivacyView(audience: Visibility = "public"): Promise<PrivacyDataset> {
   const [persons, unions, filiations, events, media] = await Promise.all([
     listPersons(defaultDb), listUnions(defaultDb), listFiliations(defaultDb),
     listAllEvents(defaultDb), listAllMedia(defaultDb),
@@ -43,20 +47,36 @@ async function privacyView(audience: Visibility = "public") {
   return filterPrivacyDataset({ persons, unions, filiations, events, media }, audience);
 }
 
+let resolvePrivacyView: (audience?: Visibility) => Promise<PrivacyDataset> = loadPrivacyView;
+
+/**
+ * Registers a framework-provided per-request cache wrapper (such as
+ * `React.cache` in `@testvibe/web`) without coupling `@testvibe/core` to React.
+ */
+export function configureWebPrivacyViewCache(wrapper: PrivacyViewCacheWrapper): void {
+  const cached = wrapper((audience: Visibility) => loadPrivacyView(audience));
+  resolvePrivacyView = (audience: Visibility = "public") => cached(audience);
+}
+
+/** Restores the uncached `loadPrivacyView` resolver (for tests). */
+export function resetWebPrivacyViewCacheForTests(): void {
+  resolvePrivacyView = loadPrivacyView;
+}
+
 /** Liste toutes les Person (pour un sélecteur de racine d'arbre côté web). */
 export async function listAllPersonsForWeb(): Promise<Person[]> {
-  return (await privacyView()).persons;
+  return (await resolvePrivacyView("public")).persons;
 }
 
 /** Agrège les statistiques publiques de l'ensemble de l'arbre familial. */
 export async function getFamilyStatisticsForWeb(): Promise<FamilyStatistics> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   return calculateFamilyStatistics(view.persons, view.unions, view.filiations, view.events);
 }
 
 /** Construit l'arbre généalogique complet visible depuis une Person racine. */
 export async function getFamilyTreeForWeb(rootId: number): Promise<FamilyTree> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   const root = view.persons.find(({ id }) => id === rootId);
   if (!root) throw new NotFoundError("Person", rootId);
   return buildFamilyTree(root, view.persons, view.unions, view.filiations);
@@ -67,7 +87,7 @@ export async function getFamilyTreeForWeb(rootId: number): Promise<FamilyTree> {
  * Phase 5 (tâche #24).
  */
 export async function searchPersonsForWeb(query: string): Promise<Person[]> {
-  const visibleIds = new Set((await privacyView()).persons.map(({ id }) => id));
+  const visibleIds = new Set((await resolvePrivacyView("public")).persons.map(({ id }) => id));
   return (await searchPersons(defaultDb, query)).filter(({ id }) => visibleIds.has(id));
 }
 
@@ -76,7 +96,7 @@ export async function searchPersonsForWeb(query: string): Promise<Person[]> {
  * Phase 5 (tâche #24).
  */
 export async function getPersonTimelineForWeb(personId: number): Promise<FamilyFact[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   if (!view.persons.some(({ id }) => id === personId)) throw new NotFoundError("Person", personId);
   return projectFamilyFacts(view.persons, view.unions, view.events)
     .filter((fact) => fact.personIds.includes(personId));
@@ -84,7 +104,7 @@ export async function getPersonTimelineForWeb(personId: number): Promise<FamilyF
 
 /** Retourne tous les événements familiaux avec leur personne, triés chronologiquement. */
 export async function getFamilyTimelineForWeb(): Promise<FamilyTimelineItem[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   const byId = new Map(view.persons.map((person) => [person.id, person]));
   return projectFamilyFacts(view.persons, view.unions, view.events).flatMap((fact) =>
     fact.personIds.flatMap((personId) => {
@@ -97,7 +117,7 @@ export async function getFamilyTimelineForWeb(): Promise<FamilyTimelineItem[]> {
 
 /** Anniversaires familiaux publics correspondant à une date de calendrier. */
 export async function getFamilyAnniversariesForWeb(targetDate: string): Promise<FamilyAnniversary[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   const byId = new Map(view.persons.map((person) => [person.id, person]));
   const timeline = projectFamilyFacts(view.persons, view.unions, view.events).flatMap((fact) =>
     fact.personIds.flatMap((personId) => {
@@ -118,7 +138,7 @@ export async function getFamilyAnniversariesForWeb(targetDate: string): Promise<
 
 /** Anniversaires de naissance et de mariage à venir. */
 export async function getUpcomingFamilyAnniversariesForWeb(targetDate: string, days: number): Promise<UpcomingFamilyAnniversary[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   return upcomingFamilyAnniversaries(
     projectFamilyFacts(view.persons, view.unions, view.events),
     view.persons,
@@ -129,7 +149,7 @@ export async function getUpcomingFamilyAnniversariesForWeb(targetDate: string, d
 
 /** Retourne une ligne par personne pour la timeline horizontale comparative. */
 export async function getComparativeTimelineForWeb(): Promise<ComparativeTimelineRow[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   return projectComparativeTimeline(
     view.persons,
     projectFamilyFacts(view.persons, view.unions, view.events),
@@ -141,7 +161,7 @@ export async function getComparativeTimelineForWeb(): Promise<ComparativeTimelin
  * Phase 5 (tâche #24).
  */
 export async function getPersonMediaForWeb(personId: number): Promise<Media[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   if (!view.persons.some(({ id }) => id === personId)) throw new NotFoundError("Person", personId);
   return view.media.filter(({ personId: ownerId }) => ownerId === personId);
 }
@@ -151,7 +171,7 @@ export async function getPersonMediaForWeb(personId: number): Promise<Media[]> {
  * Phase 5 (tâche #24).
  */
 export async function getPersonForWeb(personId: number): Promise<Person> {
-  const found = (await privacyView()).persons.find(({ id }) => id === personId);
+  const found = (await resolvePrivacyView("public")).persons.find(({ id }) => id === personId);
   if (!found) throw new NotFoundError("Person", personId);
   return found;
 }
@@ -161,7 +181,7 @@ export async function getPersonForWeb(personId: number): Promise<Person> {
  * Phase 6 (tâche lieux/carte).
  */
 export async function getMapLocationsForWeb(): Promise<MapLocation[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   return mapLocationsFromFacts(projectFamilyFacts(view.persons, view.unions, view.events), view.persons);
 }
 
@@ -170,7 +190,7 @@ export async function getMapLocationsForWeb(): Promise<MapLocation[]> {
  * Phase 6 (tâche lieux/carte).
  */
 export async function getAncestorIdsForWeb(personId: number): Promise<number[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   if (!view.persons.some(({ id }) => id === personId)) throw new NotFoundError("Person", personId);
   return [...getAncestorIdsFromFiliations(view.filiations, personId)];
 }
@@ -180,13 +200,11 @@ export async function getAncestorIdsForWeb(personId: number): Promise<number[]> 
  * Phase 6 (tâche lieux/carte).
  */
 export async function getDescendantIdsForWeb(personId: number): Promise<number[]> {
-  const view = await privacyView();
+  const view = await resolvePrivacyView("public");
   if (!view.persons.some(({ id }) => id === personId)) throw new NotFoundError("Person", personId);
   return [...getDescendantIdsFromFiliations(view.filiations, personId)];
 }
 
 export async function getMediaForWebByFilename(filename: string): Promise<Media> {
-  const found = (await privacyView()).media.find((item) => item.filename === filename);
-  if (!found) throw new NotFoundError("Media", filename);
-  return found;
+  return getVisibleMediaByFilename(defaultDb, filename, "public");
 }

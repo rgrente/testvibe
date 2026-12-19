@@ -15,7 +15,14 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock("@testvibe/core", () => mocks);
+vi.mock("@testvibe/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@testvibe/core")>(),
+  adminGetPerson: mocks.adminGetPerson,
+  adminListEventsByPerson: mocks.adminListEventsByPerson,
+  adminCreateEvent: mocks.adminCreateEvent,
+  adminUpdateEvent: mocks.adminUpdateEvent,
+  adminDeleteEvent: mocks.adminDeleteEvent,
+}));
 vi.mock("@/lib/session", () => ({ requireAdminMutation: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -29,6 +36,7 @@ describe("PersonEventsPage", () => {
       id: 7,
       firstName: "Marie",
       lastName: "Martin",
+      visibility: "public",
     });
     mocks.adminListEventsByPerson.mockResolvedValue([]);
 
@@ -40,6 +48,10 @@ describe("PersonEventsPage", () => {
     );
 
     expect(screen.getByRole("option", { name: "Résidence" })).toHaveValue("résidence");
+    expect(screen.getByRole("combobox", { name: "Visibilité" })).toHaveValue("public");
+    expect(screen.getByRole("option", { name: "Famille (masqué en consultation publique)" })).toHaveValue("family");
+    expect(screen.getByRole("option", { name: "Privé (administration uniquement)" })).toHaveValue("private");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
     const formData = new FormData();
     formData.set("personId", "7");
@@ -69,6 +81,7 @@ describe("PersonEventsPage", () => {
       id: 7,
       firstName: "Marie",
       lastName: "Martin",
+      visibility: "public",
     });
     mocks.adminListEventsByPerson.mockResolvedValue([
       {
@@ -153,5 +166,42 @@ describe("PersonEventsPage", () => {
       12,
       expect.objectContaining({ eventDate: "1956-04-12" }),
     );
+  });
+
+  it("affiche le bandeau d'héritage et la visibilité effective quand la personne n'est pas publique", async () => {
+    mocks.adminGetPerson.mockResolvedValue({
+      id: 7,
+      firstName: "Léni",
+      lastName: "Famille",
+      visibility: "family",
+    });
+    mocks.adminListEventsByPerson.mockResolvedValue([
+      {
+        id: 15,
+        personId: 7,
+        unionId: null,
+        type: "libre",
+        label: "Sortie",
+        eventDate: "2024",
+        description: null,
+        place: null,
+        latitude: null,
+        longitude: null,
+        visibility: "public",
+      },
+    ]);
+
+    render(
+      await PersonEventsPage({
+        params: Promise.resolve({ id: "7" }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Cette personne est actuellement réglée sur « Famille » (Masqué en consultation publique)",
+    );
+    const item = screen.getByRole("listitem");
+    expect(within(item).getByText("Famille · Masqué en consultation publique")).toBeInTheDocument();
   });
 });

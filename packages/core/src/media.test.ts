@@ -2,15 +2,17 @@
  * Tests unitaires pour media.ts (CRUD médias).
  * Phase 5, tâche #24.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb } from "./test-utils.js";
-import type { Database } from "@testvibe/db";
+import { media, type Database } from "@testvibe/db";
 import { createPerson } from "./person.js";
+import { createUnion } from "./union.js";
 import { createEvent } from "./event.js";
 import {
   createMedia,
   getMediaById,
   getMediaByFilename,
+  getVisibleMediaByFilename,
   listMediaByPerson,
   listMediaByEvent,
   deleteMedia,
@@ -148,5 +150,146 @@ describe("deleteMedia", () => {
     const m = await createMedia(db, { ...VALID_MEDIA, personId: person.id });
     await deleteMedia(db, m.id);
     await expect(getMediaById(db, m.id)).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("getVisibleMediaByFilename", () => {
+  const now = new Date("2026-08-31T00:00:00.000Z");
+
+  it("résout un média public par requêtes indexées sans scanner unions ni filiation", async () => {
+    const owner = await createPerson(db, {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      birthDate: "1750",
+      visibility: null,
+    });
+    const created = await createMedia(db, {
+      ...VALID_MEDIA,
+      personId: owner.id,
+      filename: "indexed-public.jpg",
+      visibility: null,
+    });
+
+    const client = (db as unknown as {
+      $client: { execute: (stmt: unknown, ...rest: unknown[]) => Promise<unknown> };
+    }).$client;
+    const queries: string[] = [];
+    const originalExecute = client.execute.bind(client);
+    const spy = vi.spyOn(client, "execute").mockImplementation((stmt: unknown, ...rest: unknown[]) => {
+      const text = typeof stmt === "string"
+        ? stmt
+        : typeof stmt === "object" && stmt !== null && "sql" in stmt
+          ? String((stmt as { sql: unknown }).sql)
+          : "";
+      if (/^\s*select\b/i.test(text)) queries.push(text);
+      return originalExecute(stmt, ...rest);
+    });
+
+    try {
+      const found = await getVisibleMediaByFilename(db, "indexed-public.jpg", "public", { now });
+      expect(found).toEqual(created);
+      expect(queries.length).toBeLessThanOrEqual(2);
+      expect(queries.some((sqlText) => /\bunions\b|\bfiliation\b/i.test(sqlText))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("applique strictestVisibility sur les personnes, événements, unions et médias orphelins", async () => {
+    const pubAncestor = await createPerson(db, {
+      firstName: "Ancêtre",
+      lastName: "Public",
+      birthDate: "1750",
+      visibility: null,
+    });
+    const livingAuto = await createPerson(db, {
+      firstName: "Vivant",
+      lastName: "Auto",
+      birthDate: "2016-09-14",
+      visibility: null,
+    });
+    const famPerson = await createPerson(db, {
+      firstName: "Proche",
+      lastName: "Famille",
+      visibility: "family",
+    });
+
+    const famMedia = await createMedia(db, {
+      ...VALID_MEDIA,
+      personId: pubAncestor.id,
+      filename: "fam-media.jpg",
+      visibility: "family",
+    });
+    const privMedia = await createMedia(db, {
+      ...VALID_MEDIA,
+      personId: pubAncestor.id,
+      filename: "priv-media.jpg",
+      visibility: "private",
+    });
+    await createMedia(db, {
+      ...VALID_MEDIA,
+      personId: livingAuto.id,
+      filename: "living-auto.jpg",
+      visibility: "public",
+    });
+    await createMedia(db, {
+      ...VALID_MEDIA,
+      personId: famPerson.id,
+      filename: "fam-owner.jpg",
+      visibility: "public",
+    });
+
+    const sharedUnion = await createUnion(db, {
+      type: "mariage",
+      personIds: [pubAncestor.id, famPerson.id],
+    });
+    const unionEvent = await createEvent(db, {
+      personId: pubAncestor.id,
+      unionId: sharedUnion.id,
+      type: "mariage",
+      visibility: "public",
+    });
+    const unionMedia = await createMedia(db, {
+      ...VALID_MEDIA,
+      eventId: unionEvent.id,
+      filename: "union-media.jpg",
+      visibility: "public",
+    });
+
+    const privateEvent = await createEvent(db, {
+      personId: pubAncestor.id,
+      type: "libre",
+      visibility: "private",
+    });
+    await createMedia(db, {
+      ...VALID_MEDIA,
+      eventId: privateEvent.id,
+      filename: "private-event.jpg",
+      visibility: "public",
+    });
+
+    await db.insert(media).values({
+      personId: null,
+      eventId: null,
+      filename: "orphan.jpg",
+      originalName: "orphan.jpg",
+      mimeType: "image/jpeg",
+      size: 100,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      visibility: "public",
+    });
+
+    await expect(getVisibleMediaByFilename(db, "fam-media.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "fam-media.jpg", "family", { now })).resolves.toEqual(famMedia);
+    await expect(getVisibleMediaByFilename(db, "priv-media.jpg", "family", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "priv-media.jpg", "private", { now })).resolves.toEqual(privMedia);
+    await expect(getVisibleMediaByFilename(db, "living-auto.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "living-auto.jpg", "family", { now })).resolves.toMatchObject({ filename: "living-auto.jpg" });
+    await expect(getVisibleMediaByFilename(db, "fam-owner.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "union-media.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "union-media.jpg", "family", { now })).resolves.toEqual(unionMedia);
+    await expect(getVisibleMediaByFilename(db, "private-event.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "orphan.jpg", "public", { now })).rejects.toThrow(NotFoundError);
+    await expect(getVisibleMediaByFilename(db, "unknown.jpg", "public", { now })).rejects.toThrow(NotFoundError);
   });
 });

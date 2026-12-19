@@ -124,6 +124,7 @@ describe("SQLite/libSQL integration", () => {
         ["select * from event where union_id = 1", "event_union_idx"],
         ["select * from media where person_id = 1", "media_person_idx"],
         ["select * from media where event_id = 1", "media_event_idx"],
+        ["select * from media where filename = 'fixture.jpg'", "media_filename_idx"],
         ["select * from union_partner where person_id = 1", "union_partner_person_idx"],
       ] as const;
       for (const [query, indexName] of expectedPlans) {
@@ -438,6 +439,50 @@ describe("SQLite/libSQL integration", () => {
       });
     } finally {
       instance.client.close();
+    }
+  });
+
+  it("migrates and rolls back media_filename_idx without losing media rows", async () => {
+    const directory = await temporaryDirectory();
+    const preIndexMigrations = resolve(directory, "migrations-0009");
+    await cp(migrationsFolder, preIndexMigrations, { recursive: true });
+    await rm(resolve(preIndexMigrations, "0010_green_white_tiger.sql"));
+    await rm(resolve(preIndexMigrations, "meta/0010_snapshot.json"));
+    const journalPath = resolve(preIndexMigrations, "meta/_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+      entries: Array<{ idx: number }>;
+    };
+    journal.entries = journal.entries.filter(({ idx }) => idx <= 9);
+    await writeFile(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
+
+    const databasePath = resolve(directory, "media-idx.db");
+    const instance = createDb(`file:${databasePath}`);
+    try {
+      await migrate(instance.db, { migrationsFolder: preIndexMigrations });
+      await instance.client.execute("insert into person (id, first_name, last_name) values (1, 'Ada', 'Lovelace')");
+      await instance.client.execute("insert into media (person_id, filename, original_name, mime_type, size, created_at) values (1, 'portrait.jpg', 'portrait.jpg', 'image/jpeg', 12, '2026-12-19')");
+      const beforePlan = await instance.client.execute("explain query plan select * from media where filename = 'portrait.jpg'");
+      expect(beforePlan.rows.map((row) => String(row.detail)).join(" ")).not.toContain("media_filename_idx");
+
+      await migrate(instance.db, { migrationsFolder });
+      const afterPlan = await instance.client.execute("explain query plan select * from media where filename = 'portrait.jpg'");
+      expect(afterPlan.rows.map((row) => String(row.detail)).join(" ")).toContain("media_filename_idx");
+      expect((await instance.client.execute("select filename from media")).rows).toMatchObject([{ filename: "portrait.jpg" }]);
+    } finally {
+      instance.client.close();
+    }
+
+    const rollbackInstance = createDb(`file:${databasePath}`);
+    try {
+      const rollback = await readFile(resolve(packageRoot, "drizzle/rollback/0010_media_filename_index.sql"), "utf8");
+      for (const statement of rollback.split(";")) {
+        if (statement.trim()) await rollbackInstance.db.run(sql.raw(statement));
+      }
+      const rolledBackPlan = await rollbackInstance.client.execute("explain query plan select * from media where filename = 'portrait.jpg'");
+      expect(rolledBackPlan.rows.map((row) => String(row.detail)).join(" ")).not.toContain("media_filename_idx");
+      expect((await rollbackInstance.client.execute("select filename from media")).rows).toMatchObject([{ filename: "portrait.jpg" }]);
+    } finally {
+      rollbackInstance.client.close();
     }
   });
 

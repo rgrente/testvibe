@@ -122,6 +122,7 @@ export const media = sqliteTable("media", {
   index("media_visibility_idx").on(table.visibility),
   index("media_person_idx").on(table.personId),
   index("media_event_idx").on(table.eventId),
+  index("media_filename_idx").on(table.filename),
 ]);
 
 export const adminSession = sqliteTable("admin_session", {

@@ -1,3 +1,4 @@
+import "@/lib/web-privacy-cache";
 import {
   getFamilyTreeForWeb,
   getPersonForWeb,
