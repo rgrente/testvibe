@@ -5,8 +5,14 @@ dist/
 .turbo/
 *.log
 .env
-.env.local
+.env.*
+!.env.example
 *.db
 *.db-journal
 *.db-shm
 *.db-wal
+*.tsbuildinfo
+uploads/
+backups/
+test-results/
+playwright-report/

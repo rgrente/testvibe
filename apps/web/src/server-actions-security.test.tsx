@@ -1,7 +1,10 @@
+import { render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const authorization = vi.hoisted(() => ({ error: null as Error | null }));
+const sessionState = vi.hoisted(() => ({ authenticated: true }));
 const core = vi.hoisted(() => {
   const person = {
     id: 1, firstName: "Ada", lastName: "Lovelace", birthName: null,
@@ -38,6 +41,9 @@ vi.mock("@/lib/session", () => ({
   requireAdminMutation: vi.fn(async () => {
     if (authorization.error) throw authorization.error;
   }),
+  requireAdminSession: vi.fn(async () => {
+    if (!sessionState.authenticated) throw new Error("NEXT_REDIRECT:/admin/login");
+  }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -52,6 +58,8 @@ vi.mock("next/headers", () => ({
 }));
 
 import AdminLayout from "./app/admin/layout";
+import AdminPage from "./app/admin/page";
+import LoginPage from "./app/(admin-auth)/admin/login/page";
 import PersonsPage from "./app/admin/persons/page";
 import EditPersonPage from "./app/admin/persons/[id]/edit/page";
 import PersonEventsPage from "./app/admin/persons/[id]/events/page";
@@ -59,7 +67,7 @@ import UnionsPage from "./app/admin/unions/page";
 import EditUnionPage from "./app/admin/unions/[id]/edit/page";
 import FiliationsPage from "./app/admin/filiations/page";
 import EditFiliationPage from "./app/admin/filiations/[id]/edit/page";
-import { importGedcomAction } from "./app/admin/gedcom/page";
+import GedcomPage, { importGedcomAction } from "./app/admin/gedcom/page";
 
 type ServerAction = (formData: FormData) => Promise<unknown>;
 
@@ -108,7 +116,7 @@ function inputFor(actionName: string): FormData {
 async function allActions(): Promise<Map<string, ServerAction>> {
   const actions = new Map<string, ServerAction>();
   const pages: ReactNode[] = [
-    AdminLayout({ children: null }),
+    await AdminLayout({ children: null }),
     await PersonsPage({ searchParams: Promise.resolve({}) }),
     await EditPersonPage({ params: Promise.resolve({ id: "1" }), searchParams: Promise.resolve({}) }),
     await PersonEventsPage({ params: Promise.resolve({ id: "1" }), searchParams: Promise.resolve({}) }),
@@ -144,6 +152,7 @@ const mutationMocks = Object.values(expectedMutations).map((name) => core[name] 
 describe("all admin Server Actions", () => {
   beforeEach(() => {
     authorization.error = null;
+    sessionState.authenticated = true;
     vi.clearAllMocks();
   });
 
@@ -165,5 +174,34 @@ describe("all admin Server Actions", () => {
       await action(inputFor(name)).catch(() => undefined);
       expect(core[expectedMutations[name]]).toHaveBeenCalledOnce();
     }
+  });
+});
+
+describe("protected admin RSC surfaces and isolated login page", () => {
+  beforeEach(() => {
+    sessionState.authenticated = false;
+    vi.clearAllMocks();
+  });
+
+  it("redirects unauthenticated renders of AdminLayout and Lot 1 RSC pages before core reads", async () => {
+    await expect(AdminLayout({ children: null })).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    await expect(AdminPage()).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    await expect(FiliationsPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    await expect(EditFiliationPage({ params: Promise.resolve({ id: "7" }), searchParams: Promise.resolve({}) }))
+      .rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    await expect(GedcomPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+
+    expect(core.adminListPersons).not.toHaveBeenCalled();
+    expect(core.adminListUnions).not.toHaveBeenCalled();
+    expect(core.adminListFiliations).not.toHaveBeenCalled();
+    expect(core.adminGetFiliation).not.toHaveBeenCalled();
+  });
+
+  it("renders the isolated login page without admin editing chrome or logout action", async () => {
+    render(await LoginPage({ searchParams: Promise.resolve({}) }));
+
+    expect(screen.getByRole("heading", { name: "Mode édition — connexion" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Déconnexion" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Personnes" })).not.toBeInTheDocument();
   });
 });

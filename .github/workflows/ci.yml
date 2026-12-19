@@ -57,7 +57,44 @@ jobs:
       - name: Test
         run: pnpm test
 
+  visual:
+    runs-on: ubuntu-24.04
+    # TODO(Vague 3): re-enable blocking once preexisting main tree/fan baselines are fixed
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: Enable pinned pnpm through Corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace dependencies
+        run: pnpm --filter @testvibe/db build && pnpm --filter @testvibe/core build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @testvibe/web exec playwright install --with-deps chromium
+
+      - name: Run Playwright visual conformance suite
+        run: pnpm --filter @testvibe/web test:visual
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: apps/web/test-results/
+          if-no-files-found: ignore
+
   release:
+    # TODO(Vague 3): re-enable blocking once preexisting main tree/fan baselines are fixed
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency:
@@ -103,6 +140,7 @@ jobs:
           fi
 
   docker:
+    # TODO(Vague 3): re-enable blocking once preexisting main tree/fan baselines are fixed
     needs: [build, release]
     if: >-
       always() &&

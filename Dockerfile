@@ -29,10 +29,16 @@ RUN pnpm build
 # --- runner : image finale, démarre le serveur Next.js ---
 FROM base AS runner
 ENV NODE_ENV=production
-COPY --from=builder /app ./
+COPY --from=builder --chown=node:node /app ./
+RUN mkdir -p /app/apps/web/uploads /app/apps/web/backups /app/apps/web/.next/cache \
+  && chown -R node:node /app/apps/web/uploads /app/apps/web/backups /app/apps/web/.next/cache
 
+USER node
 EXPOSE 3000
 WORKDIR /app/apps/web
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/').then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 
 # DATABASE_URL doit être fourni au runtime (ex. chemin vers un volume monté)
 # pour persister les données au-delà du cycle de vie du conteneur ; sans ça,

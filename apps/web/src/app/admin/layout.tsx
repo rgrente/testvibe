@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { requireAdminMutation, SESSION_COOKIE_NAME } from "../../lib/session";
+import { requireAdminMutation, requireAdminSession, SESSION_COOKIE_NAME } from "@/lib/session";
 import { adminRevokeSession } from "@testvibe/core";
 
 async function logoutAction() {
@@ -14,10 +14,12 @@ async function logoutAction() {
 }
 
 /**
- * Layout partagé pour toutes les pages /admin (sauf /admin/login qui
- * est exclu du proxy et n'a pas besoin de ce chrome).
+ * Layout partagé pour toutes les pages protégées /admin.
+ * /admin/login est isolé dans le route group (admin-auth)/admin/login
+ * afin d'être rendu sans ce chrome d'édition ni vérification de session.
  */
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  await requireAdminSession();
   return (
     <div>
       <nav className="border-b border-slate-200 bg-white px-4 py-3">

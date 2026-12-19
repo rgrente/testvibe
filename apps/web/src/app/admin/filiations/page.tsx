@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { FiliationRole } from "@testvibe/core";
 import { sortPersonsChronologically } from "@/lib/sort-persons";
-import { requireAdminMutation } from "@/lib/session";
+import { requireAdminMutation, requireAdminSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +61,7 @@ const ROLE_LABELS: Record<FiliationRole, string> = {
 };
 
 export default async function FiliationsPage({ searchParams }: FiliationsPageProps) {
+  await requireAdminSession();
   const { error, success } = await searchParams;
   const [filiations, persons] = await Promise.all([
     adminListFiliations(),

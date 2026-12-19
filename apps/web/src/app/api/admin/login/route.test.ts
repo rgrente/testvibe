@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const GLOBAL_KEY = "global:admin-login";
 const rateLimit = vi.hoisted(() => ({ failures: new Map<string, number>(), startedAt: new Map<string, number>() }));
 const security = vi.hoisted(() => ({
   adminCreateSession: vi.fn(),
   adminIsLoginRateLimited: vi.fn(async (fingerprint: string) => (rateLimit.failures.get(fingerprint) ?? 0) >= 5
     && Date.now() - (rateLimit.startedAt.get(fingerprint) ?? 0) < 15 * 60 * 1000),
+  adminIsGlobalLoginRateLimited: vi.fn(async () => (rateLimit.failures.get("global:admin-login") ?? 0) >= 25
+    && Date.now() - (rateLimit.startedAt.get("global:admin-login") ?? 0) < 15 * 60 * 1000),
   adminRecordLoginFailure: vi.fn(async (fingerprint: string) => {
     const startedAt = rateLimit.startedAt.get(fingerprint);
     if (!startedAt || Date.now() - startedAt >= 15 * 60 * 1000) {
@@ -12,6 +15,14 @@ const security = vi.hoisted(() => ({
       rateLimit.startedAt.set(fingerprint, Date.now());
     }
     rateLimit.failures.set(fingerprint, (rateLimit.failures.get(fingerprint) ?? 0) + 1);
+  }),
+  adminRecordGlobalLoginFailure: vi.fn(async () => {
+    const startedAt = rateLimit.startedAt.get("global:admin-login");
+    if (!startedAt || Date.now() - startedAt >= 15 * 60 * 1000) {
+      rateLimit.failures.set("global:admin-login", 0);
+      rateLimit.startedAt.set("global:admin-login", Date.now());
+    }
+    rateLimit.failures.set("global:admin-login", (rateLimit.failures.get("global:admin-login") ?? 0) + 1);
   }),
   adminResetLoginFailures: vi.fn(async (fingerprint: string) => { rateLimit.failures.delete(fingerprint); }),
 }));
@@ -147,6 +158,65 @@ describe("POST /api/admin/login", () => {
       .toBe(303);
     expect(new Set(security.adminRecordLoginFailure.mock.calls.map(([fingerprint]) => fingerprint)).size).toBe(2);
     vi.useRealTimers();
+  });
+
+  it("defends against client-prepended X-Forwarded-For spoofing using the right-hand hop", async () => {
+    process.env.ADMIN_TRUSTED_PROXY = "1";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect((await POST(loginRequest("wrong", undefined, undefined, `198.51.100.${attempt}, 203.0.113.8`))).status)
+        .toBe(303);
+    }
+    const blocked = await POST(loginRequest("wrong", undefined, undefined, "198.51.100.250, 203.0.113.8"));
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("900");
+    expect(new Set(security.adminRecordLoginFailure.mock.calls.map(([fingerprint]) => fingerprint)).size).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it("triggers the global circuit breaker after 25 failures across distinct IPs without resetting on login success", async () => {
+    process.env.ADMIN_TRUSTED_PROXY = "1";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      expect((await POST(loginRequest("wrong", undefined, undefined, `198.51.100.${attempt}`))).status).toBe(303);
+    }
+    // A valid login resets only the client bucket, never the global counter.
+    expect((await POST(loginRequest("configured-admin-value", undefined, undefined, "192.0.2.10"))).status).toBe(303);
+    expect(rateLimit.failures.get(GLOBAL_KEY)).toBe(24);
+    expect((await POST(loginRequest("wrong", undefined, undefined, "198.51.100.250"))).status).toBe(303);
+
+    const blocked = await POST(loginRequest("configured-admin-value", undefined, undefined, "192.0.2.99"));
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("900");
+    vi.useRealTimers();
+  });
+
+  it("allows loopback login in development without proxy config while failing closed in production", async () => {
+    delete process.env.ADMIN_ORIGIN;
+    delete process.env.ADMIN_TRUSTED_PROXY;
+    vi.stubEnv("NODE_ENV", "development");
+    const makeDevRequest = () => new Request("http://localhost:3000/api/admin/login", {
+      method: "POST",
+      body: new URLSearchParams({ secret: "configured-admin-value" }),
+      headers: {
+        origin: "http://localhost:3000",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+    });
+    const devResponse = await POST(makeDevRequest());
+    expect(devResponse.status).toBe(303);
+    expect(devResponse.headers.get("location")).toBe("http://localhost:3000/admin");
+    expect(devResponse.headers.get("set-cookie")).toContain("HttpOnly");
+    expect(devResponse.headers.get("set-cookie")).toContain("SameSite=strict");
+
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await POST(makeDevRequest())).status).toBe(403);
+
+    process.env.ADMIN_ORIGIN = "http://localhost:3000";
+    expect((await POST(makeDevRequest())).status).toBe(503);
+    vi.unstubAllEnvs();
   });
 
   it("sets only the opaque strict session cookie after a successful login", async () => {

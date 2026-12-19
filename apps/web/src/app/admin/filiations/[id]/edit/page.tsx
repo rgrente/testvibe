@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { FiliationRole } from "@testvibe/core";
 import { sortPersonsChronologically } from "@/lib/sort-persons";
-import { requireAdminMutation } from "@/lib/session";
+import { requireAdminMutation, requireAdminSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +21,7 @@ interface EditFiliationPageProps {
 }
 
 export default async function EditFiliationPage({ params, searchParams }: EditFiliationPageProps) {
+  await requireAdminSession();
   const { id: idStr } = await params;
   const { error } = await searchParams;
   const id = Number(idStr);

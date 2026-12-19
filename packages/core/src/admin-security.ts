@@ -1,10 +1,13 @@
 import { adminSession, db as defaultDb, loginRateLimit, type Database } from "@testvibe/db";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const REVOKED_SESSION_RETENTION_MS = 60 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const MAX_LOGIN_FAILURES = 5;
+export const MAX_LOGIN_FAILURES = 5;
+export const MAX_GLOBAL_LOGIN_FAILURES = 25;
+export const GLOBAL_LOGIN_FINGERPRINT = "global:admin-login";
 const sessionRotationQueues = new WeakMap<object, Promise<void>>();
 
 function tokenHash(token: string): string {
@@ -14,6 +17,30 @@ function tokenHash(token: string): string {
 function isDatabaseBusy(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error
     && (error as { code?: unknown }).code === "SQLITE_BUSY";
+}
+
+type SessionExecutor = Pick<Database, "delete">;
+
+async function purgeExpiredSessions(database: SessionExecutor, now: Date): Promise<void> {
+  const nowIso = now.toISOString();
+  const revokedCutoffIso = new Date(now.getTime() - REVOKED_SESSION_RETENTION_MS).toISOString();
+  await database.delete(adminSession).where(or(
+    lte(adminSession.expiresAt, nowIso),
+    and(isNotNull(adminSession.revokedAt), lte(adminSession.revokedAt, revokedCutoffIso)),
+  ));
+}
+
+async function purgeExpiredLoginRateLimits(database: SessionExecutor, now: Date): Promise<void> {
+  const cutoffIso = new Date(now.getTime() - RATE_LIMIT_WINDOW_MS).toISOString();
+  await database.delete(loginRateLimit).where(lte(loginRateLimit.windowStartedAt, cutoffIso));
+}
+
+export async function purgeExpiredAdminSecurityRecords(
+  database: Database,
+  now = new Date(),
+): Promise<void> {
+  await purgeExpiredSessions(database, now);
+  await purgeExpiredLoginRateLimits(database, now);
 }
 
 export async function createAdminSession(
@@ -32,6 +59,7 @@ export async function createAdminSession(
     for (let attempt = 0; ; attempt += 1) {
       try {
         await database.transaction(async (tx) => {
+          await purgeExpiredSessions(tx, now);
           await tx.update(adminSession).set({ revokedAt: timestamp }).where(isNull(adminSession.revokedAt));
           await tx.insert(adminSession).values({
             tokenHash: tokenHash(token),
@@ -83,13 +111,21 @@ export async function isLoginRateLimited(
   database: Database,
   fingerprint: string,
   now = new Date(),
+  maxFailures = MAX_LOGIN_FAILURES,
 ): Promise<boolean> {
   const rows = await database.select().from(loginRateLimit)
     .where(eq(loginRateLimit.fingerprint, fingerprint)).limit(1);
   const record = rows[0];
   if (!record) return false;
   return now.getTime() - Date.parse(record.windowStartedAt) < RATE_LIMIT_WINDOW_MS
-    && record.failures >= MAX_LOGIN_FAILURES;
+    && record.failures >= maxFailures;
+}
+
+export async function isGlobalLoginRateLimited(
+  database: Database,
+  now = new Date(),
+): Promise<boolean> {
+  return isLoginRateLimited(database, GLOBAL_LOGIN_FINGERPRINT, now, MAX_GLOBAL_LOGIN_FAILURES);
 }
 
 export async function recordLoginFailure(
@@ -97,6 +133,7 @@ export async function recordLoginFailure(
   fingerprint: string,
   now = new Date(),
 ): Promise<void> {
+  await purgeExpiredLoginRateLimits(database, now);
   const windowStartedAt = now.toISOString();
   const cutoff = new Date(now.getTime() - RATE_LIMIT_WINDOW_MS).toISOString();
   await database.insert(loginRateLimit).values({
@@ -112,6 +149,13 @@ export async function recordLoginFailure(
   });
 }
 
+export async function recordGlobalLoginFailure(
+  database: Database,
+  now = new Date(),
+): Promise<void> {
+  return recordLoginFailure(database, GLOBAL_LOGIN_FINGERPRINT, now);
+}
+
 export async function resetLoginFailures(database: Database, fingerprint: string): Promise<void> {
   await database.delete(loginRateLimit).where(eq(loginRateLimit.fingerprint, fingerprint));
 }
@@ -120,5 +164,8 @@ export const adminCreateSession = (now?: Date) => createAdminSession(defaultDb, 
 export const adminVerifySession = (token: string | undefined, now?: Date) => verifyAdminSession(defaultDb, token, now);
 export const adminRevokeSession = (token: string | undefined, now?: Date) => revokeAdminSession(defaultDb, token, now);
 export const adminIsLoginRateLimited = (fingerprint: string, now?: Date) => isLoginRateLimited(defaultDb, fingerprint, now);
+export const adminIsGlobalLoginRateLimited = (now?: Date) => isGlobalLoginRateLimited(defaultDb, now);
 export const adminRecordLoginFailure = (fingerprint: string, now?: Date) => recordLoginFailure(defaultDb, fingerprint, now);
+export const adminRecordGlobalLoginFailure = (now?: Date) => recordGlobalLoginFailure(defaultDb, now);
 export const adminResetLoginFailures = (fingerprint: string) => resetLoginFailures(defaultDb, fingerprint);
+export const adminPurgeExpiredSecurityRecords = (now?: Date) => purgeExpiredAdminSecurityRecords(defaultDb, now);

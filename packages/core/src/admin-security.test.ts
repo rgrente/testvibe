@@ -1,4 +1,4 @@
-import { createDb } from "@testvibe/db";
+import { adminSession, createDb, loginRateLimit } from "@testvibe/db";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAdminSession,
+  GLOBAL_LOGIN_FINGERPRINT,
+  isGlobalLoginRateLimited,
   isLoginRateLimited,
+  MAX_GLOBAL_LOGIN_FAILURES,
+  purgeExpiredAdminSecurityRecords,
+  recordGlobalLoginFailure,
   recordLoginFailure,
   resetLoginFailures,
   revokeAdminSession,
@@ -87,5 +92,115 @@ describe("admin security persistence", () => {
     const now = new Date("2026-01-01T00:00:00.000Z");
     await Promise.all(Array.from({ length: 5 }, () => recordLoginFailure(db, "client-hmac", now)));
     expect(await isLoginRateLimited(db, "client-hmac", now)).toBe(true);
+  });
+
+  it("enforces the global login rate limit independently of per-client resets", async () => {
+    const db = await securityDb();
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    for (let attempt = 0; attempt < MAX_GLOBAL_LOGIN_FAILURES - 1; attempt += 1) {
+      await recordGlobalLoginFailure(db, now);
+    }
+    expect(await isGlobalLoginRateLimited(db, now)).toBe(false);
+
+    await resetLoginFailures(db, "client-hmac");
+    await recordGlobalLoginFailure(db, now);
+    expect(await isGlobalLoginRateLimited(db, now)).toBe(true);
+    expect(await isGlobalLoginRateLimited(db, new Date(now.getTime() + 15 * 60 * 1000))).toBe(false);
+  });
+
+  it("purges expired and stale-revoked sessions opportunistically on createAdminSession", async () => {
+    const db = await securityDb();
+    const now = new Date("2026-01-01T12:00:00.000Z");
+    await db.insert(adminSession).values([
+      {
+        tokenHash: "expired-hash",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-01T12:00:00.000Z",
+        revokedAt: null,
+      },
+      {
+        tokenHash: "stale-revoked-hash",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-01T20:00:00.000Z",
+        revokedAt: "2026-01-01T11:00:00.000Z",
+      },
+      {
+        tokenHash: "recent-revoked-hash",
+        createdAt: "2026-01-01T10:00:00.000Z",
+        expiresAt: "2026-01-01T20:00:00.000Z",
+        revokedAt: "2026-01-01T11:30:00.000Z",
+      },
+    ]);
+
+    const token = await createAdminSession(db, now, () => Buffer.alloc(32, 9));
+    expect(await verifyAdminSession(db, token, now)).toBe(true);
+    const remaining = (await db.select().from(adminSession)).map((row) => row.tokenHash);
+    expect(remaining).not.toContain("expired-hash");
+    expect(remaining).not.toContain("stale-revoked-hash");
+    expect(remaining).toContain("recent-revoked-hash");
+    expect(remaining).toHaveLength(2);
+  });
+
+  it("purges expired rate-limit windows opportunistically on recordLoginFailure", async () => {
+    const db = await securityDb();
+    const now = new Date("2026-01-01T12:00:00.000Z");
+    await db.insert(loginRateLimit).values([
+      {
+        fingerprint: "expired-window",
+        failures: 5,
+        windowStartedAt: "2026-01-01T11:45:00.000Z",
+      },
+      {
+        fingerprint: "active-window",
+        failures: 2,
+        windowStartedAt: "2026-01-01T11:50:00.000Z",
+      },
+    ]);
+
+    await recordLoginFailure(db, "new-client", now);
+    const remaining = (await db.select().from(loginRateLimit)).map((row) => row.fingerprint);
+    expect(remaining).not.toContain("expired-window");
+    expect(remaining).toEqual(expect.arrayContaining(["active-window", "new-client"]));
+  });
+
+  it("purges expired sessions and rate-limit records via purgeExpiredAdminSecurityRecords", async () => {
+    const db = await securityDb();
+    const now = new Date("2026-01-01T12:00:00.000Z");
+    await db.insert(adminSession).values([
+      {
+        tokenHash: "expired-hash",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-01T08:00:00.000Z",
+        revokedAt: null,
+      },
+      {
+        tokenHash: "stale-revoked-hash",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-01T18:00:00.000Z",
+        revokedAt: "2026-01-01T10:59:59.000Z",
+      },
+      {
+        tokenHash: "active-hash",
+        createdAt: "2026-01-01T11:00:00.000Z",
+        expiresAt: "2026-01-01T19:00:00.000Z",
+        revokedAt: null,
+      },
+    ]);
+    await db.insert(loginRateLimit).values([
+      {
+        fingerprint: "stale-fp",
+        failures: 5,
+        windowStartedAt: "2026-01-01T11:44:59.000Z",
+      },
+      {
+        fingerprint: GLOBAL_LOGIN_FINGERPRINT,
+        failures: 10,
+        windowStartedAt: "2026-01-01T11:55:00.000Z",
+      },
+    ]);
+
+    await purgeExpiredAdminSecurityRecords(db, now);
+    expect((await db.select().from(adminSession)).map((row) => row.tokenHash)).toEqual(["active-hash"]);
+    expect((await db.select().from(loginRateLimit)).map((row) => row.fingerprint)).toEqual([GLOBAL_LOGIN_FINGERPRINT]);
   });
 });

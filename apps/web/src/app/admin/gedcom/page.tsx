@@ -1,7 +1,7 @@
 import { adminImportGedcom } from "@testvibe/core";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { requireAdminMutation } from "@/lib/session";
+import { requireAdminMutation, requireAdminSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -37,13 +37,7 @@ interface SearchParamsType {
   success?: string;
 }
 
-export default async function GedcomPage({
-  searchParams,
-}: {
-  searchParams: Promise<SearchParamsType>;
-}) {
-  const params = await searchParams;
-
+export function GedcomView(params: SearchParamsType) {
   return (
     <main data-testid="gedcom-page" className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-6 flex items-center justify-between">
@@ -119,4 +113,14 @@ export default async function GedcomPage({
       </section>
     </main>
   );
+}
+
+export default async function GedcomPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParamsType>;
+}) {
+  await requireAdminSession();
+  const params = await searchParams;
+  return <GedcomView {...params} />;
 }
