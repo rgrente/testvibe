@@ -1,6 +1,7 @@
 import { formatFamilyDate, type ComparativeTimelineRow, type FamilyFactCategory } from "@testvibe/core";
 import Link from "next/link";
 import { assignConnectionLanes, prepareComparativeTimeline, type TimelineConnection, type TimelineLayers } from "../lib/comparative-timeline";
+import { TimelineEventMarker } from "./TimelineEventMarker";
 
 const EVENT_TYPE_LABELS: Record<FamilyFactCategory, string> = {
   naissance: "Naissance",
@@ -92,7 +93,7 @@ export function ComparativeTimeline({
   const connectionLanes = assignConnectionLanes(routedConnections);
   const connectionLaneCount = connectionLanes.length > 0 ? Math.max(...connectionLanes) + 1 : 0;
   const connectionGutterWidth = Math.max(48, connectionLaneCount * 8 + 16);
-  const gridTemplateColumns = `158px ${connectionGutterWidth}px minmax(0, 1fr)`;
+  const gridTemplateColumns = `var(--timeline-person-col) ${connectionGutterWidth}px minmax(0, 1fr)`;
   const currentYearPosition = timeline.startYear !== null && timeline.endYear !== null && nowYear >= timeline.startYear && nowYear <= timeline.endYear
     ? ((nowYear - timeline.startYear) / (timeline.endYear - timeline.startYear)) * 100
     : null;
@@ -108,7 +109,8 @@ export function ComparativeTimeline({
           <span className="h-2 w-2 rotate-45 bg-slate-900" aria-hidden="true" /> décès
         </span>
         <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rotate-45 border border-slate-600 bg-white" aria-hidden="true" /> union / événement</span>
-        <span className="ml-auto">Molette horizontale pour parcourir · clic sur une barre pour ouvrir la fiche</span>
+        <span className="ml-auto sm:hidden">Glisser horizontalement · toucher une barre ou un repère</span>
+        <span className="ml-auto hidden sm:inline">Molette horizontale pour parcourir · clic sur une barre pour ouvrir la fiche</span>
       </div>
 
       <div
@@ -117,12 +119,16 @@ export function ComparativeTimeline({
         tabIndex={0}
         aria-label="Timeline comparative, défilement horizontal"
       >
-        <div data-testid="timeline-canvas" style={{ minWidth: `${canvasWidth}px` }}>
+        <div
+          data-testid="timeline-canvas"
+          className="[--timeline-person-col:116px] sm:[--timeline-person-col:158px]"
+          style={{ minWidth: `${canvasWidth}px` }}
+        >
           <div
             className="sticky top-0 z-20 grid border-b border-slate-200 bg-white/95"
             style={{ gridTemplateColumns }}
           >
-            <div data-testid="timeline-person-column" className="sticky left-0 z-30 border-r border-slate-200 bg-white" style={{ width: "158px" }} aria-hidden="true" />
+            <div data-testid="timeline-person-column" className="sticky left-0 z-30 border-r border-slate-200 bg-white" style={{ width: "var(--timeline-person-col)" }} aria-hidden="true" />
             <div aria-hidden="true" className="border-r border-slate-200" />
             <div className="relative h-9" aria-label={`Axe chronologique de ${timeline.startYear ?? "date inconnue"} à ${timeline.endYear ?? "date inconnue"}`}>
               {timeline.ticks.map((year) => {
@@ -133,12 +139,12 @@ export function ComparativeTimeline({
                     className="absolute inset-y-0 border-l border-slate-200"
                     style={{ left: `${tickPosition}%` }}
                   >
-                    <span className="absolute left-1 top-1.5 font-mono text-[10px] text-slate-500">{year}</span>
+                    <span className="absolute left-1 top-1.5 font-mono text-[10px] text-slate-600">{year}</span>
                   </div>
                 );
               })}
               {timeline.startYear === null && (
-                <p className="px-4 py-4 text-sm text-slate-500">Aucune date exploitable pour construire l’échelle.</p>
+                <p className="px-4 py-4 text-sm text-slate-600">Aucune date exploitable pour construire l’échelle.</p>
               )}
               {currentYearPosition !== null && (
                 <span className="absolute inset-y-0 z-10 w-px bg-blue-600" style={{ left: `${currentYearPosition}%` }} aria-label={`Année courante ${nowYear}`}>
@@ -214,7 +220,7 @@ export function ComparativeTimeline({
                     </Link>
                   ) : <span className="sr-only">{fullName}</span>}
                   {layers.generations && (
-                    <p className="truncate font-mono text-[9.5px] text-slate-500">
+                    <p className="truncate font-mono text-[9.5px] text-slate-600">
                       {generationByPersonId?.has(row.person.id) ? `G${generationByPersonId.get(row.person.id)} · ` : ""}{ageLabel(row.person.birthDate, row.person.deathDate, nowYear)}
                     </p>
                   )}
@@ -240,15 +246,20 @@ export function ComparativeTimeline({
                     <Link
                       href={`/persons/${row.person.id}`}
                       aria-label={`Vie de ${fullName} : ${row.person.birthDate ?? "naissance inconnue"} – ${row.life.openEnded ? "décès inconnu" : (row.person.deathDate ?? "décès inconnu")}`}
-                      className={`absolute top-[13px] h-[9px] rounded-l-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${row.life.openEnded ? "rounded-r-full" : "rounded-r-full"}`}
+                      className="group absolute inset-y-0 z-10 flex min-w-6 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                       style={{
                         left: `${row.life.startPosition}%`,
                         width: `${Math.max(row.life.endPosition - row.life.startPosition, 0.4)}%`,
-                        backgroundColor: color,
                       }}
                     >
-                      <span aria-label={`Naissance de ${fullName}`} className="absolute left-0 top-1/2 h-2 w-2 -translate-x-0.5 -translate-y-1/2 rounded-full" style={{ backgroundColor: colorDark }} />
-                      {!row.life.openEnded && <span aria-label={`Décès de ${fullName}`} className="absolute right-0 top-1/2 h-2 w-2 translate-x-0.5 -translate-y-1/2 rotate-45" style={{ backgroundColor: colorDark }} />}
+                      <span
+                        data-testid={`timeline-life-bar-${row.person.id}`}
+                        className="relative block h-[9px] w-full rounded-full"
+                        style={{ backgroundColor: color }}
+                      >
+                        <span aria-label={`Naissance de ${fullName}`} className="absolute left-0 top-1/2 h-2 w-2 -translate-x-0.5 -translate-y-1/2 rounded-full" style={{ backgroundColor: colorDark }} />
+                        {!row.life.openEnded && <span aria-label={`Décès de ${fullName}`} className="absolute right-0 top-1/2 h-2 w-2 translate-x-0.5 -translate-y-1/2 rotate-45" style={{ backgroundColor: colorDark }} />}
+                      </span>
                     </Link>
                   ) : !row.life ? (
                     <p className="sr-only">
@@ -260,17 +271,16 @@ export function ComparativeTimeline({
                     const typeLabel = EVENT_TYPE_LABELS[event.type];
                     const label = event.label ?? typeLabel;
                     const displayDate = formatFamilyDate(event.displayDate);
-                    const accessibleLabel = `${typeLabel}, ${label}, ${displayDate}`;
                     return (
-                      <span
+                      <TimelineEventMarker
                         key={event.id}
-                        aria-label={accessibleLabel}
-                        title={accessibleLabel}
-                        className="absolute top-1/2 z-2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-slate-700 bg-white"
-                        style={{ left: `${event.position}%` }}
-                      >
-                        <span className="sr-only">{label} · {typeLabel} · {displayDate}</span>
-                      </span>
+                        personId={row.person.id}
+                        label={label}
+                        typeLabel={typeLabel}
+                        displayDate={displayDate}
+                        position={event.position}
+                        openBelow={rowIndex === 0}
+                      />
                     );
                   })}
 

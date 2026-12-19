@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import type { ComparativeTimelineRow, Event, Person } from "@testvibe/core";
 import { describe, expect, it } from "vitest";
@@ -81,7 +81,23 @@ describe("ComparativeTimeline", () => {
     expect(within(row).getByLabelText("Événement, Publication, 1843")).toBeInTheDocument();
     expect(within(row).getByText("G1 · 36 ans")).toBeInTheDocument();
     expect(within(row).getByTestId("timeline-person-1")).toHaveStyle({ height: "36px" });
-    expect(screen.getByTestId("timeline-person-column")).toHaveStyle({ width: "158px" });
+    expect(screen.getByTestId("timeline-canvas")).toHaveClass(
+      "[--timeline-person-col:116px]",
+      "sm:[--timeline-person-col:158px]",
+    );
+    expect(screen.getByTestId("timeline-person-column")).toHaveStyle({ width: "var(--timeline-person-col)" });
+
+    const lifeLink = within(row).getByRole("link", { name: /Vie de Ada Lovelace/ });
+    expect(lifeLink).toHaveClass("inset-y-0");
+
+    const marker = within(row).getByRole("button", { name: "Événement, Publication, 1843" });
+    expect(marker).toHaveClass("h-7", "w-7");
+    fireEvent.click(marker);
+    const popover = within(row).getByRole("dialog", { name: "Événement, Publication, 1843" });
+    expect(within(popover).getByRole("link", { name: "Voir la fiche →" })).toHaveAttribute("href", "/persons/1");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(row).queryByRole("dialog")).not.toBeInTheDocument();
+    expect(marker).toHaveFocus();
   });
 
   it("explique les dates manquantes et garde les événements non positionnables", () => {
@@ -154,8 +170,7 @@ describe("ComparativeTimeline", () => {
     expect(screen.getByTestId("timeline-connection-parent-arm-20-10")).toHaveStyle({ gridRow: "2" });
     expect(screen.getByTestId("timeline-connection-child-arm-20-10")).toHaveStyle({ gridRow: "1" });
     expect(within(connector).getByText("30 ans")).toBeInTheDocument();
-    const parentLife = screen.getByLabelText(/Vie de Parent Test/);
-    expect(parentLife).toHaveStyle({ backgroundColor: "hsl(52.5, 65%, 35%)" });
+    expect(screen.getByTestId("timeline-life-bar-20")).toHaveStyle({ backgroundColor: "hsl(52.5, 65%, 35%)" });
   });
 
   it("route les liens de branches non adjacentes dans le couloir dédié", () => {

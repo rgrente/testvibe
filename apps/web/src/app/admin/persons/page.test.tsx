@@ -98,7 +98,7 @@ describe("PersonsPage", () => {
     expect(within(items[2]!).getByText("Inconnu")).toHaveClass("bg-amber-50", "text-amber-900");
     expect(within(items[2]!).getByText("Privé · Masqué en consultation publique")).toBeInTheDocument();
     expect(within(items[0]!).getByRole("link", { name: "Modifier" })).toHaveClass("min-h-11");
-    expect(within(items[0]!).getByRole("button", { name: "Supprimer" })).toHaveClass("min-h-11");
+    expect(within(items[0]!).getByRole("button", { name: "Supprimer Jean Ancien" })).toHaveClass("min-h-11");
   });
 
   it("remplace les champs type=date par FamilyDateInput (inputMode=text)", async () => {

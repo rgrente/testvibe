@@ -5,6 +5,7 @@ import { redirect, notFound } from "next/navigation";
 import { createEventAction, updateEventAction } from "./actions";
 import Link from "next/link";
 import PlaceAutocomplete from "@/components/PlaceAutocomplete";
+import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { requireAdminMutation } from "@/lib/session";
 
@@ -97,7 +98,7 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
   };
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main id="main-content" className="mx-auto max-w-3xl px-4 py-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold text-slate-900">
           Événements — {person.firstName} {person.lastName}
@@ -278,12 +279,12 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
                   <form action={deleteEventAction} className="mt-2">
                     <input type="hidden" name="id" value={ev.id} />
                     <input type="hidden" name="personId" value={id} />
-                    <button
-                      type="submit"
-                      className="inline-flex min-h-11 items-center justify-center rounded-sm border border-red-200 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 sm:text-sm"
-                    >
-                      Supprimer
-                    </button>
+                    <ConfirmDeleteDialog
+                      triggerAriaLabel={`Supprimer l’événement ${ev.label ?? EVENT_TYPE_LABELS[ev.type] ?? ev.type}`}
+                      title="Supprimer cet événement ?"
+                      entityName={`${ev.label ? `${ev.label} (${EVENT_TYPE_LABELS[ev.type] ?? ev.type})` : (EVENT_TYPE_LABELS[ev.type] ?? ev.type)}${ev.eventDate ? ` — ${ev.eventDate}` : ""}`}
+                      description="Cet événement sera définitivement retiré de la fiche personne."
+                    />
                   </form>
                 </li>
               );

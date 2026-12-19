@@ -76,7 +76,7 @@ export default function PersonProfileVisualFixturePage() {
   if (process.env.TREE_VISUAL_FIXTURE !== "1") notFound();
 
   return (
-    <main className="min-h-full bg-[var(--color-canvas)] px-0 py-0 sm:px-6 sm:py-8">
+    <main id="main-content" className="min-h-full bg-[var(--color-canvas)] px-0 py-0 sm:px-6 sm:py-8">
       <PersonProfile person={person} facts={facts} medias={medias} relations={relations} />
     </main>
   );

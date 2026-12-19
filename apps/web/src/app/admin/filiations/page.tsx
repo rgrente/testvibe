@@ -10,6 +10,7 @@ import Link from "next/link";
 import type { FiliationRole } from "@testvibe/core";
 import { sortPersonsChronologically } from "@/lib/sort-persons";
 import { requireAdminMutation, requireAdminSession } from "@/lib/session";
+import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +76,7 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
   };
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
+    <main id="main-content" className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="mb-6 text-2xl font-bold text-slate-900">Filiations</h1>
       {success === "creation" && (
         <p className="mb-4 rounded-sm bg-green-50 px-4 py-3 text-sm text-green-800">
@@ -112,7 +113,7 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-xs text-slate-500">Ctrl/Cmd + clic pour choisir deux parents.</p>
+            <p className="mt-1 text-xs text-slate-600">Ctrl/Cmd + clic pour choisir deux parents.</p>
           </div>
           <div>
             <label htmlFor="childIds" className="mb-1 block text-sm font-medium text-slate-700">
@@ -132,7 +133,7 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-xs text-slate-500">Ctrl/Cmd + clic pour choisir plusieurs enfants.</p>
+            <p className="mt-1 text-xs text-slate-600">Ctrl/Cmd + clic pour choisir plusieurs enfants.</p>
           </div>
           <div>
             <label htmlFor="role" className="mb-1 block text-sm font-medium text-slate-700">
@@ -142,7 +143,7 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
               id="role"
               name="role"
               required
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
             >
               <option value="">—</option>
               {(Object.entries(ROLE_LABELS) as [FiliationRole, string][]).map(([val, label]) => (
@@ -155,7 +156,7 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
           <div className="flex items-end">
             <button
               type="submit"
-              className="rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              className="inline-flex min-h-11 items-center justify-center rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
             >
               Créer
             </button>
@@ -169,44 +170,50 @@ export default async function FiliationsPage({ searchParams }: FiliationsPagePro
           Filiations existantes ({filiations.length})
         </h2>
         {filiations.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucune filiation enregistrée.</p>
+          <p className="text-sm text-slate-600">Aucune filiation enregistrée.</p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {filiations.map((f) => (
-              <li key={f.id} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <span className="font-medium text-slate-900">{personLabel(f.parentId)}</span>
-                  <span className="mx-2 text-slate-400">→</span>
-                  <span className="font-medium text-slate-900">{personLabel(f.childId)}</span>
-                  <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                    {ROLE_LABELS[f.role] ?? f.role}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <Link
-                    href={`/admin/filiations/${f.id}/edit`}
-                    className="rounded-sm border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50"
-                  >
-                    Modifier
-                  </Link>
-                  <form action={deleteFiliationAction}>
-                    <input type="hidden" name="id" value={f.id} />
-                    <button
-                      type="submit"
-                      className="rounded-sm border border-red-200 px-3 py-1 text-xs text-red-600 hover:bg-red-50"
+            {filiations.map((f) => {
+              const parentName = personLabel(f.parentId);
+              const childName = personLabel(f.childId);
+              const roleLabel = ROLE_LABELS[f.role] ?? f.role;
+              const entityName = `${parentName} → ${childName} (${roleLabel})`;
+              return (
+                <li key={f.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <span className="font-medium text-slate-900">{parentName}</span>
+                    <span className="mx-2 text-slate-600">→</span>
+                    <span className="font-medium text-slate-900">{childName}</span>
+                    <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
+                      {roleLabel}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 gap-3">
+                    <Link
+                      href={`/admin/filiations/${f.id}/edit`}
+                      className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50 sm:text-sm"
                     >
-                      Supprimer
-                    </button>
-                  </form>
-                </div>
-              </li>
-            ))}
+                      Modifier
+                    </Link>
+                    <form action={deleteFiliationAction}>
+                      <input type="hidden" name="id" value={f.id} />
+                      <ConfirmDeleteDialog
+                        triggerAriaLabel={`Supprimer la filiation ${entityName}`}
+                        title="Supprimer cette filiation ?"
+                        entityName={entityName}
+                        description="Le lien de filiation sera supprimé. Les fiches du parent et de l’enfant sont conservées."
+                      />
+                    </form>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
 
-      <p className="mt-8 text-sm text-slate-500">
-        <Link href="/admin" className="underline hover:text-slate-800">
+      <p className="mt-8 text-sm text-slate-600">
+        <Link href="/admin" className="inline-flex min-h-11 items-center underline hover:text-slate-900">
           ← Retour au mode édition
         </Link>
       </p>

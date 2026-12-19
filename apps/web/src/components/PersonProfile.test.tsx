@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FamilyFact, Media, Person } from "@testvibe/core";
 import { PersonProfile } from "./PersonProfile";
 import type { PersonRelations } from "../lib/person-relations";
@@ -70,10 +70,20 @@ const relations: PersonRelations = {
 };
 
 describe("PersonProfile", () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    });
+  });
+
   it("préserve identité, faits, relations, médias, actions et navigation", () => {
     render(<PersonProfile person={completePerson} facts={facts} medias={medias} relations={relations} />);
 
     expect(screen.getByRole("heading", { level: 1, name: "Léni-Éléonore Grente de la Vallée" })).toBeInTheDocument();
+    expect(screen.getByTestId("person-profile")).toHaveClass("max-w-[420px]", "lg:max-w-4xl");
     const identity = screen.getByRole("region", { name: "Identité" });
     expect(within(identity).getByText("Grente")).toBeInTheDocument();
     expect(within(identity).getByText(/Rennes \(35\)/)).toBeInTheDocument();
@@ -86,10 +96,15 @@ describe("PersonProfile", () => {
     expect(within(relationsRegion).getByRole("link", { name: /Alex Test/ })).toBeInTheDocument();
     expect(within(relationsRegion).getByRole("link", { name: /Lou Test/ })).toBeInTheDocument();
 
-    expect(screen.getByRole("link", { name: "Portrait de Léni.jpg" })).toHaveAttribute("href", "/api/media/portrait.jpg");
+    const thumb = screen.getByRole("button", { name: "Agrandir la photo Portrait de Léni.jpg" });
+    fireEvent.click(thumb);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("open");
+    expect(within(dialog).getByRole("link", { name: "Ouvrir le fichier original" })).toHaveAttribute("href", "/api/media/portrait.jpg");
     expect(screen.getByRole("link", { name: "Ouvrir Acte de naissance.pdf" })).toHaveAttribute("href", "/api/media/acte.pdf");
     expect(screen.getByRole("link", { name: "Voir dans l’arbre" })).toHaveAttribute("href", "/?personId=7");
     expect(screen.getByRole("link", { name: "Retour à l’arbre" })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("link", { name: "Modifier cette fiche" })).not.toBeInTheDocument();
 
     const events = screen.getByRole("region", { name: "Événements" });
     const birthEvent = document.querySelector("#event-1");
@@ -102,6 +117,37 @@ describe("PersonProfile", () => {
     expect(within(baptismEvent as HTMLElement).getByText("Baptême civil")).toBeInTheDocument();
     expect(within(events).getByText("Un événement décrit sans perte.")).toBeInTheDocument();
     expect(baptismEvent).toBeInTheDocument();
+  });
+
+  it("affiche Modifier cette fiche uniquement lorsque canEdit vaut true et navigue dans la lightbox au clavier", () => {
+    const twoPhotos: Media[] = [
+      medias[0],
+      { id: 3, personId: 7, eventId: null, filename: "vacances.jpg", originalName: "Vacances.jpg", mimeType: "image/jpeg", size: 222, createdAt: "2026-01-02" },
+    ];
+    render(<PersonProfile person={completePerson} facts={facts} medias={twoPhotos} relations={relations} canEdit />);
+
+    const editLink = screen.getByRole("link", { name: "Modifier cette fiche" });
+    expect(editLink).toHaveAttribute("href", "/admin/persons/7/edit");
+    expect(editLink).toHaveClass("min-h-11");
+
+    const firstThumb = screen.getByRole("button", { name: "Agrandir la photo Portrait de Léni.jpg" });
+    fireEvent.click(firstThumb);
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("1 / 2")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(within(dialog).getByText("2 / 2")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Ouvrir le fichier original" })).toHaveAttribute("href", "/api/media/vacances.jpg");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(within(dialog).getByText("1 / 2")).toBeInTheDocument();
+
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(HTMLDialogElement.prototype.close).toHaveBeenCalledOnce();
+    expect(firstThumb).toHaveFocus();
+
+    fireEvent.click(firstThumb);
+    fireEvent.click(dialog);
+    expect(firstThumb).toHaveFocus();
   });
 
   it("affiche des replis utiles pour une personne minimale et des sections vides", () => {
