@@ -22,29 +22,50 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   await requireAdminSession();
   return (
     <div>
-      <nav className="border-b border-slate-200 bg-white px-4 py-3">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <Link href="/admin" className="font-semibold text-slate-900 hover:text-slate-600">
+      <nav className="border-b border-slate-200 bg-white px-4 py-2">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <Link
+              href="/admin"
+              className="inline-flex min-h-11 items-center font-semibold text-slate-900 hover:text-slate-600"
+            >
               Mode édition
             </Link>
-            <Link href="/admin/persons" className="text-slate-600 hover:text-slate-900">
+            <Link
+              href="/admin/persons"
+              className="inline-flex min-h-11 items-center text-slate-600 hover:text-slate-900"
+            >
               Personnes
             </Link>
-            <Link href="/admin/unions" className="text-slate-600 hover:text-slate-900">
+            <Link
+              href="/admin/unions"
+              className="inline-flex min-h-11 items-center text-slate-600 hover:text-slate-900"
+            >
               Unions
             </Link>
-            <Link href="/admin/filiations" className="text-slate-600 hover:text-slate-900">
+            <Link
+              href="/admin/filiations"
+              className="inline-flex min-h-11 items-center text-slate-600 hover:text-slate-900"
+            >
               Filiations
             </Link>
-            <Link href="/admin/gedcom" className="text-slate-600 hover:text-slate-900">
+            <Link
+              href="/admin/gedcom"
+              className="inline-flex min-h-11 items-center text-slate-600 hover:text-slate-900"
+            >
               GEDCOM
+            </Link>
+            <Link
+              href="/admin/backup"
+              className="inline-flex min-h-11 items-center text-slate-600 hover:text-slate-900"
+            >
+              Sauvegarde
             </Link>
           </div>
           <form action={logoutAction}>
             <button
               type="submit"
-              className="rounded-sm border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
+              className="inline-flex min-h-11 items-center rounded-sm border border-slate-200 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50"
             >
               Déconnexion
             </button>
