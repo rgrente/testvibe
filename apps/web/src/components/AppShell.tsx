@@ -37,8 +37,13 @@ function navigationLinkClass(active: boolean, mobile = false) {
 export function AppShell() {
   const pathname = usePathname() ?? "";
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreContainerRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const editLinkRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -49,12 +54,27 @@ export function AppShell() {
       setMoreOpen(false);
       moreButtonRef.current?.focus();
     };
+    const closeOnOutsidePointerDown = (event: PointerEvent) => {
+      if (!moreContainerRef.current?.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    document.addEventListener("pointerdown", closeOnOutsidePointerDown);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("pointerdown", closeOnOutsidePointerDown);
+    };
   }, [moreOpen]);
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="fixed -top-24 left-3 z-[60] inline-flex min-h-11 items-center rounded-[var(--radius-md)] bg-[var(--color-ink)] px-4 py-2 text-sm font-semibold text-white shadow-lg focus:top-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] motion-reduce:transition-none"
+      >
+        Aller au contenu principal
+      </a>
       <header
         data-testid="desktop-header"
         className="hidden h-[52px] items-center gap-4 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 md:flex"
@@ -64,7 +84,7 @@ export function AppShell() {
           className="flex items-center gap-2 text-sm font-semibold text-[var(--color-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
         >
           <span aria-hidden="true" className="size-5 rounded-[var(--radius-sm)] bg-[var(--color-ink)]" />
-          Genealogie
+          Généalogie
         </Link>
         <nav
           aria-label="Navigation principale"
@@ -95,7 +115,7 @@ export function AppShell() {
 
       <nav
         aria-label="Navigation mobile"
-        className="fixed inset-x-0 bottom-0 z-50 grid h-[60px] grid-cols-6 overflow-x-hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] px-1 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-50 box-content grid h-[60px] grid-cols-6 overflow-x-clip border-t border-[var(--color-border)] bg-[var(--color-surface)] px-1 pb-[env(safe-area-inset-bottom,0px)] md:hidden"
       >
         {publicRoutes.map(({ href, label, mobileLabel }) => {
           const active = isCurrentRoute(pathname, href);
@@ -111,13 +131,13 @@ export function AppShell() {
             </Link>
           );
         })}
-        <div className="relative min-w-0">
+        <div ref={moreContainerRef} className="relative flex h-full min-w-0">
           <button
             ref={moreButtonRef}
             type="button"
             aria-expanded={moreOpen}
             aria-controls="mobile-more-menu"
-            className={`${navigationLinkClass(pathname.startsWith("/admin"), true)} w-full`}
+            className={`${navigationLinkClass(pathname.startsWith("/admin"), true)} h-full w-full`}
             onClick={() => setMoreOpen((open) => !open)}
           >
             Plus

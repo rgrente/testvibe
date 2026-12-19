@@ -24,11 +24,15 @@ describe("TimelineControls", () => {
     expect(push).toHaveBeenLastCalledWith("/timeline?personId=1&generations=6&persons=1&events=0&generationLayer=0");
   });
 
-  it("expose trois filtres cumulatifs et conserve tous les paramètres dans l’URL", () => {
+  it("expose trois filtres cumulatifs, cibles 44px, et conserve tous les paramètres dans l’URL", () => {
     render(<TimelineControls persons={persons} selectedId={1} generations={4} layers={{ persons: true, events: false, generations: true }} />);
 
+    expect(screen.getByLabelText("Personne racine")).toHaveClass("min-h-11", "text-base", "sm:text-sm");
+    expect(screen.getByLabelText("Générations d’ascendants")).toHaveClass("min-h-11", "text-base", "sm:text-sm");
     expect(screen.getByRole("button", { name: "Personnes" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Personnes" })).toHaveClass("min-h-11");
     expect(screen.getByRole("button", { name: "Événements" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Événements" })).toHaveClass("min-h-11");
     fireEvent.click(screen.getByRole("button", { name: "Générations" }));
     expect(push).toHaveBeenLastCalledWith("/timeline?personId=1&generations=4&persons=1&events=0&generationLayer=0");
   });

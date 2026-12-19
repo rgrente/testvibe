@@ -64,7 +64,7 @@ describe("AppShell", () => {
       "/carte",
       "/statistiques",
     ]);
-    expect(mobileNavigation).toHaveClass("grid", "grid-cols-6", "overflow-x-hidden");
+    expect(mobileNavigation).toHaveClass("grid", "grid-cols-6", "overflow-x-clip", "box-content");
     expect(mobileNavigation.querySelector('a[href="/admin/persons"]')).toBeNull();
 
     const moreButton = screen.getByRole("button", { name: "Plus" });
@@ -89,15 +89,39 @@ describe("AppShell", () => {
     expect(moreButton).toHaveFocus();
   });
 
+  it("ferme le menu Plus au clic extérieur et au changement de route", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AppShell />);
+
+    const moreButton = screen.getByRole("button", { name: "Plus" });
+    await user.click(moreButton);
+    expect(moreButton).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById("mobile-more-menu")).toBeInTheDocument();
+
+    await user.pointer({ target: document.body, keys: "[MouseLeft]" });
+    expect(moreButton).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById("mobile-more-menu")).not.toBeInTheDocument();
+
+    await user.click(moreButton);
+    expect(document.getElementById("mobile-more-menu")).toBeInTheDocument();
+    pathname = "/carte";
+    rerender(<AppShell />);
+    expect(moreButton).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById("mobile-more-menu")).not.toBeInTheDocument();
+  });
+
   it("suit l’ordre visuel au clavier et active les liens avec Entrée", async () => {
     const user = userEvent.setup();
     render(<AppShell />);
 
-    const brand = screen.getByRole("link", { name: "Genealogie" });
+    const skipLink = screen.getByRole("link", { name: "Aller au contenu principal" });
+    const brand = screen.getByRole("link", { name: "Généalogie" });
     const desktopNavigation = screen.getByRole("navigation", { name: "Navigation principale" });
     const desktopTree = desktopNavigation.querySelector<HTMLAnchorElement>('a[href="/"]');
     expect(desktopTree).not.toBeNull();
 
+    await user.tab();
+    expect(skipLink).toHaveFocus();
     await user.tab();
     expect(brand).toHaveFocus();
     await user.tab();

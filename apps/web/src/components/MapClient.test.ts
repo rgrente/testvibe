@@ -61,6 +61,15 @@ describe("filterMapLocations", () => {
     expect(filterMapLocations(locations, [2, 3], 1, "descendants", "1900-01-01", "1900-12-31"))
       .toEqual([locations[1], locations[2]]);
   });
+
+  it("gère les filtres par année seule inclusifs et ignore une saisie partielle", () => {
+    expect(filterMapLocations(locations, [], null, "none", "1900", "1900"))
+      .toEqual([locations[1], locations[2]]);
+    expect(filterMapLocations(locations, [], null, "none", "195", ""))
+      .toEqual(locations);
+    expect(getEventDateRange("1900-02-30")).toBeNull();
+    expect(getEventDateRange("19")).toBeNull();
+  });
 });
 
 describe("getMapLocationTypeLabel", () => {

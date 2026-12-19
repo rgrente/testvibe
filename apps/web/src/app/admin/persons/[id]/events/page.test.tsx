@@ -112,6 +112,7 @@ describe("PersonEventsPage", () => {
     expect(within(item).getByDisplayValue("48.8566")).toHaveAttribute("name", "latitude");
     expect(within(item).getByDisplayValue("2.3522")).toHaveAttribute("name", "longitude");
     expect(within(item).getByRole("button", { name: "Modifier" })).toBeInTheDocument();
+    expect(within(item).getByRole("button", { name: "Supprimer l’événement Voyage" })).toHaveClass("min-h-11");
     },
   );
 

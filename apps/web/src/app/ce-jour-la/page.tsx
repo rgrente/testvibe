@@ -1,10 +1,14 @@
 import "@/lib/web-privacy-cache";
 import { getFamilyAnniversariesForWeb, getUpcomingFamilyAnniversariesForWeb, isCompleteCalendarDate, localCalendarDate, type FamilyAnniversary, type UpcomingFamilyAnniversary } from "@testvibe/core";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { FamilyAnniversaries } from "../../components/FamilyAnniversaries";
 import { UpcomingFamilyAnniversaries } from "../../components/UpcomingFamilyAnniversaries";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Ce jour-là dans la famille",
+};
 const UPCOMING_DAYS = 30;
 
 interface OnThisDayViewProps {
@@ -17,7 +21,7 @@ interface OnThisDayViewProps {
 
 export function OnThisDayView({ date, today, formattedDate, anniversaries, upcomingAnniversaries }: OnThisDayViewProps) {
   return (
-    <main data-testid="on-this-day-page" className="page-container py-6 sm:py-8">
+    <main id="main-content" data-testid="on-this-day-page" className="page-container py-6 sm:py-8">
       <h1 className="text-xl font-bold text-[var(--color-ink)] sm:text-2xl">Ce jour-là dans la famille</h1>
       <p className="family-tree-mono mb-6 mt-1 text-[10.5px] text-[var(--color-muted)]">Anniversaires du {formattedDate}.</p>
       <form method="GET" className="mb-6 flex flex-wrap items-end gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-canvas)] p-4">
@@ -33,7 +37,7 @@ export function OnThisDayView({ date, today, formattedDate, anniversaries, upcom
         <p className="mb-4 mt-1 text-sm text-slate-600">Naissances et mariages dans les {UPCOMING_DAYS} prochains jours.</p>
         <UpcomingFamilyAnniversaries anniversaries={upcomingAnniversaries} />
       </section>
-      <p className="mt-6 text-xs text-slate-500">Les dates incomplètes ou approximatives sont exclues. Les anniversaires du 29 février sont affichés le 28 février les années non bissextiles.</p>
+      <p className="mt-6 text-xs text-slate-600">Les dates incomplètes ou approximatives sont exclues. Les anniversaires du 29 février sont affichés le 28 février les années non bissextiles.</p>
     </main>
   );
 }

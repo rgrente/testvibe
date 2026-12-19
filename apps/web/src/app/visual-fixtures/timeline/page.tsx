@@ -9,7 +9,7 @@ export default function TimelineVisualFixturePage() {
   if (process.env.TREE_VISUAL_FIXTURE !== "1") notFound();
 
   return (
-    <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
+    <main id="main-content" className="mx-auto w-full min-w-0 max-w-[1600px] px-4 py-6 sm:px-6">
       <header className="mb-4">
         <h1 className="text-xl font-bold text-slate-950">Chronologie familiale</h1>
         <p className="mt-1 font-mono text-xs text-slate-500">1960 → 2030 · 12 personnes · 27 événements</p>

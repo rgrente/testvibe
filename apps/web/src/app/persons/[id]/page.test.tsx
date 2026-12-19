@@ -1,11 +1,20 @@
 import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import PersonDetailPage from "./page";
+import PersonDetailPage, { generateMetadata } from "./page";
 
-const { getPersonForWeb, getPersonTimelineForWeb, getPersonMediaForWeb, getFamilyTreeForWeb, notFound, NotFoundError } = vi.hoisted(() => {
+const {
+  adminVerifySession,
+  getPersonForWeb,
+  getPersonTimelineForWeb,
+  getPersonMediaForWeb,
+  getFamilyTreeForWeb,
+  notFound,
+  NotFoundError,
+} = vi.hoisted(() => {
   class TestNotFoundError extends Error {}
   return {
+    adminVerifySession: vi.fn(),
     getPersonForWeb: vi.fn(),
     getPersonTimelineForWeb: vi.fn(),
     getPersonMediaForWeb: vi.fn(),
@@ -17,6 +26,7 @@ const { getPersonForWeb, getPersonTimelineForWeb, getPersonMediaForWeb, getFamil
 
 vi.mock("@testvibe/core", async (importOriginal) => ({
   ...await importOriginal<typeof import("@testvibe/core")>(),
+  adminVerifySession,
   getPersonForWeb,
   getPersonTimelineForWeb,
   getPersonMediaForWeb,
@@ -25,6 +35,11 @@ vi.mock("@testvibe/core", async (importOriginal) => ({
   NotFoundError,
 }));
 vi.mock("next/navigation", () => ({ notFound }));
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: vi.fn(() => ({ value: "session-token" })),
+  })),
+}));
 
 const person = { id: 7, firstName: "Léni", lastName: "Grente", birthName: null, birthDate: "2016-09-14", deathDate: null, gender: "M" };
 const parent = { id: 2, firstName: "Mathilde", lastName: "Renault", birthName: null, birthDate: null, deathDate: null, gender: "F" };
@@ -32,6 +47,7 @@ const parent = { id: 2, firstName: "Mathilde", lastName: "Renault", birthName: n
 describe("PersonDetailPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    adminVerifySession.mockResolvedValue(false);
     getPersonForWeb.mockResolvedValue(person);
     getPersonTimelineForWeb.mockResolvedValue([]);
     getPersonMediaForWeb.mockResolvedValue([]);
@@ -43,14 +59,38 @@ describe("PersonDetailPage", () => {
   });
 
   it("charge toutes les données de la fiche et affiche les relations dérivées", async () => {
-    render(await PersonDetailPage({ params: Promise.resolve({ id: "7" }) }));
+    const { container } = render(await PersonDetailPage({ params: Promise.resolve({ id: "7" }) }));
 
+    expect(container.querySelector("main#main-content")).not.toBeNull();
     expect(getPersonForWeb).toHaveBeenCalledWith(7);
     expect(getPersonTimelineForWeb).toHaveBeenCalledWith(7);
     expect(getPersonMediaForWeb).toHaveBeenCalledWith(7);
     expect(getFamilyTreeForWeb).toHaveBeenCalledWith(7);
     expect(screen.getByRole("heading", { level: 1, name: "Léni Grente" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Mathilde Renault/ })).toHaveAttribute("href", "/persons/2");
+    expect(screen.queryByRole("link", { name: "Modifier cette fiche" })).not.toBeInTheDocument();
+  });
+
+  it("affiche le raccourci Modifier cette fiche en session admin", async () => {
+    adminVerifySession.mockResolvedValueOnce(true);
+    render(await PersonDetailPage({ params: Promise.resolve({ id: "7" }) }));
+
+    expect(screen.getByRole("link", { name: "Modifier cette fiche" })).toHaveAttribute(
+      "href",
+      "/admin/persons/7/edit",
+    );
+  });
+
+  it("génère un titre français sûr sans fuite pour les fiches non publiques ou invalides", async () => {
+    await expect(generateMetadata({ params: Promise.resolve({ id: "7" }) }))
+      .resolves.toEqual({ title: "Léni Grente — Fiche personne" });
+
+    await expect(generateMetadata({ params: Promise.resolve({ id: "abc" }) }))
+      .resolves.toEqual({ title: "Fiche introuvable" });
+
+    getPersonForWeb.mockRejectedValueOnce(new NotFoundError("masquée"));
+    await expect(generateMetadata({ params: Promise.resolve({ id: "99" }) }))
+      .resolves.toEqual({ title: "Fiche introuvable" });
   });
 
   it("répond notFound pour un identifiant invalide ou une personne absente", async () => {

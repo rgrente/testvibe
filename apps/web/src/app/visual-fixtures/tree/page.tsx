@@ -9,7 +9,7 @@ export default function TreeVisualFixturePage() {
 
   return (
     <main className="contents">
-      <h1 className="sr-only max-md:hidden">Arbre généalogique</h1>
+      <h1 className="sr-only">Arbre généalogique</h1>
       <FamilyTreeViews tree={grenteRenaultTree} />
     </main>
   );
