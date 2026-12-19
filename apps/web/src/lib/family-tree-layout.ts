@@ -204,11 +204,14 @@ export function buildReactFlowGraph(
   const placeNode = (n: (typeof sortedByGeneration)[number], x: number) => {
     placedPersonIds.add(n.person.id);
     xByPersonId.set(n.person.id, x);
+    const cardWidth = layoutProfile === "desktop" ? PERSON_NODE_WIDTH : 150;
     personNodes.push({
       id: String(n.person.id),
       type: "person",
       position: { x, y: n.generation * generationRowHeight },
-      style: { width: layoutProfile === "desktop" ? PERSON_NODE_WIDTH : 150 },
+      initialWidth: cardWidth,
+      initialHeight: PERSON_NODE_HEIGHT,
+      style: { width: cardWidth },
       data: {
         personId: n.person.id,
         label: `${n.person.firstName} ${n.person.lastName}`.trim(),

@@ -118,6 +118,8 @@ describe("buildReactFlowGraph", () => {
     expect(person(8).position.y).toBe(-140);
     expect(person(9).position.y).toBe(280);
     expect(person(1).style).toMatchObject({ width: 184 });
+    expect(person(1).initialWidth).toBe(PERSON_NODE_WIDTH);
+    expect(person(1).initialHeight).toBe(PERSON_NODE_HEIGHT);
     expect(person(4).position.x + PERSON_NODE_WIDTH / 2).toBe(junction.position.x + 4);
     expect(person(4).position.x - person(3).position.x).toBe(220);
     expect(person(5).position.x - person(4).position.x).toBe(220);
@@ -256,6 +258,8 @@ describe("buildReactFlowGraph", () => {
     expect(Math.abs(y(mobile, "1"))).toBeLessThan(Math.abs(y(desktop, "1")));
     expect(mobile.edges.map((edge) => edge.id)).toEqual(desktop.edges.map((edge) => edge.id));
     expect(personData(mobile.nodes.find((node) => node.id === "2")!).layoutProfile).toBe("mobile");
+    expect(mobile.nodes.find((node) => node.id === "2")!.initialWidth).toBe(150);
+    expect(mobile.nodes.find((node) => node.id === "2")!.initialHeight).toBe(PERSON_NODE_HEIGHT);
   });
   it("crée un noeud react-flow par Person avec sa génération et si c'est la racine", () => {
     const graph = buildReactFlowGraph(makeTree());
