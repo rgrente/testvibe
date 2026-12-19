@@ -4,6 +4,12 @@ import { version } from "../../../../package.json";
 import AdminLayout from "./admin/layout";
 import RootLayout from "./layout";
 
+vi.mock("@/lib/session", () => ({
+  SESSION_COOKIE_NAME: "admin_session",
+  requireAdminMutation: vi.fn(),
+  requireAdminSession: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("next/font/google", () => ({
   Instrument_Sans: () => ({ variable: "instrument-sans-variable" }),
   JetBrains_Mono: () => ({ variable: "jetbrains-mono-variable" }),
@@ -128,13 +134,12 @@ describe("RootLayout", () => {
     expect(body?.classList.contains("grid-rows-[auto_1fr_auto]")).toBe(true);
   });
 
-  it("conserve trois lignes de grille avec le layout imbriqué de l'administration", () => {
+  it("conserve trois lignes de grille avec le layout imbriqué de l'administration", async () => {
+    const adminContent = await AdminLayout({
+      children: <main>{"Contenu de la page d'administration"}</main>,
+    });
     const markup = renderToStaticMarkup(
-      <RootLayout>
-        <AdminLayout>
-          <main>{"Contenu de la page d'administration"}</main>
-        </AdminLayout>
-      </RootLayout>,
+      <RootLayout>{adminContent}</RootLayout>,
     );
     const document = new DOMParser().parseFromString(markup, "text/html");
     const bodyChildren = Array.from(document.body.children).filter(

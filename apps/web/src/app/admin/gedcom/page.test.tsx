@@ -2,18 +2,19 @@ import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { adminImportGedcom, redirect } = vi.hoisted(() => ({
+const { adminImportGedcom, redirect, requireAdminSession } = vi.hoisted(() => ({
   adminImportGedcom: vi.fn(),
   redirect: vi.fn((destination: string) => {
     throw new Error(`NEXT_REDIRECT:${destination}`);
   }),
+  requireAdminSession: vi.fn(),
 }));
 
 vi.mock("@testvibe/core", () => ({ adminImportGedcom }));
 vi.mock("next/navigation", () => ({ redirect }));
-vi.mock("@/lib/session", () => ({ requireAdminMutation: vi.fn() }));
+vi.mock("@/lib/session", () => ({ requireAdminMutation: vi.fn(), requireAdminSession }));
 
-import GedcomPage, { importGedcomAction } from "./page";
+import GedcomPage, { GedcomView, importGedcomAction } from "./page";
 
 describe("GedcomPage", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -35,6 +36,14 @@ describe("GedcomPage", () => {
 
     render(await GedcomPage({ searchParams: Promise.resolve({ success: "import" }) }));
     expect(screen.getByRole("status")).toHaveTextContent("Import GEDCOM réussi");
+  });
+
+  it("exige une session admin dans GedcomPage tout en gardant GedcomView pur", async () => {
+    requireAdminSession.mockRejectedValueOnce(new Error("NEXT_REDIRECT:/admin/login"));
+    await expect(GedcomPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+
+    render(<GedcomView />);
+    expect(screen.getByTestId("gedcom-page")).toBeInTheDocument();
   });
 
   it("câble un import valide et permet de réessayer après une erreur sans mutation intermédiaire", async () => {
