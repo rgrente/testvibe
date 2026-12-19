@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS `media_filename_idx` ON `media` (`filename`);
