@@ -958,4 +958,90 @@ describe("GEDCOM 5.5.1 fidélité multi-unions, PEDI, dates approximatives, CONT
     expect(anonymized).toContain("0 @F1@ FAM");
     expect(anonymized).toContain("Ancetre");
   });
+
+  it("supprime les unions mixtes décédé/vivant sous livingMode exclude sans fuite MARR ni vol d'enfant", async () => {
+    const now = new Date("2026-12-19T00:00:00.000Z");
+    const ged = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME ParentA /DECEDE/
+1 SEX M
+1 DEAT Y
+0 @I2@ INDI
+1 NAME SpouseL /VIVANTE/
+1 SEX F
+1 BIRT
+2 DATE 1985
+0 @I3@ INDI
+1 NAME SpouseB /DECEDEE/
+1 SEX F
+1 DEAT Y
+0 @I4@ INDI
+1 NAME ChildTwo /DECEDE/
+1 SEX F
+1 DEAT Y
+0 @I5@ INDI
+1 NAME ChildOne /DECEDE/
+1 SEX M
+1 DEAT Y
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 MARR
+2 DATE 10 JUN 1995
+2 PLAC Lyon
+1 CHIL @I4@
+0 @F2@ FAM
+1 HUSB @I1@
+1 WIFE @I3@
+1 MARR
+2 DATE 10 JUN 1950
+2 PLAC Paris
+1 CHIL @I5@
+0 TRLR
+`;
+    await importGedcom(db, ged, { now, thresholdYears: 120 });
+
+    const exported = await exportGedcom(db, {
+      includePrivate: true,
+      livingMode: "exclude",
+      now,
+      thresholdYears: 120,
+    });
+
+    const fam1Block = exported.match(/0 @F1@ FAM[\s\S]*?(?=0 @F2@ FAM)/)?.[0] ?? "";
+    const fam2Block = exported.match(/0 @F2@ FAM[\s\S]*?(?=0 TRLR)/)?.[0] ?? "";
+
+    expect(exported).not.toContain("SpouseL");
+    expect(exported).not.toContain("Lyon");
+    expect(exported).not.toContain("10 JUN 1995");
+    expect(fam1Block).toContain("1 HUSB @I1@");
+    expect(fam1Block).toContain("1 WIFE @I2@");
+    expect(fam1Block).toContain("2 PLAC Paris");
+    expect(fam1Block).toContain("1 CHIL @I4@");
+    expect(fam1Block).not.toContain("1 CHIL @I3@");
+    expect(fam2Block).toContain("1 HUSB @I1@");
+    expect(fam2Block).not.toContain("1 WIFE");
+    expect(fam2Block).not.toContain("1 MARR");
+    expect(fam2Block).toContain("1 CHIL @I3@");
+
+    const reimported = await createTestDb();
+    await importGedcom(reimported, exported, { now, thresholdYears: 120 });
+    const rePersons = await listPersons(reimported);
+    const byFirst = (name: string) => rePersons.find((p) => p.firstName === name)!;
+    const reUnions = await listUnions(reimported);
+    const reFiliations = await listFiliations(reimported);
+
+    expect(reUnions).toHaveLength(1);
+    expect(reUnions[0]?.personIds.sort((a, b) => a - b)).toEqual(
+      [byFirst("ParentA").id, byFirst("SpouseB").id].sort((a, b) => a - b),
+    );
+    expect(
+      reFiliations.filter((f) => f.childId === byFirst("ChildOne").id).map((f) => f.parentId).sort((a, b) => a - b),
+    ).toEqual([byFirst("ParentA").id, byFirst("SpouseB").id].sort((a, b) => a - b));
+    expect(
+      reFiliations.filter((f) => f.childId === byFirst("ChildTwo").id).map((f) => f.parentId),
+    ).toEqual([byFirst("ParentA").id]);
+  });
 });
