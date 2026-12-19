@@ -3,36 +3,40 @@
  * Aucune dépendance à Next.js/apps-web : uniquement Drizzle via
  * `@testvibe/db` (type `Database`).
  */
-import { eq } from "drizzle-orm";
-import { person, event, type Database } from "@testvibe/db";
+import { eq, inArray, or } from "drizzle-orm";
+import { person, event, filiation, media, unionPartner, unions, type Database } from "@testvibe/db";
 import type { Person, PersonInput, EventType } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { runTransaction } from "./transaction.js";
+import { isChronologicalFamilyDatePair, parseFamilyDateInput } from "./family-date-input.js";
+import {
+  quarantineMediaFiles,
+  restoreQuarantinedMediaFiles,
+  unlinkQuarantinedMediaFiles,
+  type DeleteMediaFilesOptions,
+} from "./media.js";
 
-function isValidDate(value: string): boolean {
-  return !Number.isNaN(Date.parse(value));
+function normalizeDateField(value: string | null | undefined, fieldName: string): string | null {
+  const parsed = parseFamilyDateInput(value);
+  if (!parsed.ok) {
+    throw new ValidationError(`${fieldName} invalide : ${value}`);
+  }
+  return parsed.value;
 }
 
-function assertValidPersonInput(input: PersonInput): void {
+function normalizeAndAssertValidPersonInput(input: PersonInput): {
+  birthDate: string | null;
+  deathDate: string | null;
+} {
   if (!input.firstName || input.firstName.trim().length === 0) {
     throw new ValidationError("Le prénom (firstName) est requis.");
   }
   if (!input.lastName || input.lastName.trim().length === 0) {
     throw new ValidationError("Le nom (lastName) est requis.");
   }
-  if (input.birthDate != null && !isValidDate(input.birthDate)) {
-    throw new ValidationError(`birthDate invalide : ${input.birthDate}`);
-  }
-  if (input.deathDate != null && !isValidDate(input.deathDate)) {
-    throw new ValidationError(`deathDate invalide : ${input.deathDate}`);
-  }
-  if (
-    input.birthDate != null &&
-    input.deathDate != null &&
-    isValidDate(input.birthDate) &&
-    isValidDate(input.deathDate) &&
-    new Date(input.deathDate).getTime() < new Date(input.birthDate).getTime()
-  ) {
+  const birthDate = normalizeDateField(input.birthDate, "birthDate");
+  const deathDate = normalizeDateField(input.deathDate, "deathDate");
+  if (!isChronologicalFamilyDatePair(birthDate, deathDate)) {
     throw new ValidationError("deathDate ne peut pas être antérieure à birthDate.");
   }
   if (input.livingStatus != null && !["living", "deceased"].includes(input.livingStatus)) {
@@ -41,6 +45,7 @@ function assertValidPersonInput(input: PersonInput): void {
   if (input.visibility != null && !["public", "family", "private"].includes(input.visibility)) {
     throw new ValidationError(`visibility invalide : ${input.visibility}`);
   }
+  return { birthDate, deathDate };
 }
 
 function toPerson(row: typeof person.$inferSelect): Person {
@@ -77,8 +82,9 @@ export async function syncBiographicalEvents(
   personId: number,
   birthDate: string | null,
   deathDate: string | null,
+  options?: { clearedTypes?: ReadonlySet<"naissance" | "décès"> },
 ): Promise<void> {
-  const typed: Array<{ type: EventType; date: string | null }> = [
+  const typed: Array<{ type: "naissance" | "décès"; date: string | null }> = [
     { type: "naissance", date: birthDate },
     { type: "décès", date: deathDate },
   ];
@@ -93,8 +99,31 @@ export async function syncBiographicalEvents(
   }
 
   for (const { type, date } of typed) {
-    if (!date) continue;
     const matches = byType.get(type) ?? [];
+    if (!date) {
+      if (!options?.clearedTypes?.has(type)) continue;
+      for (const row of matches) {
+        const attachedMedia = await db
+          .select({ id: media.id })
+          .from(media)
+          .where(eq(media.eventId, row.id))
+          .limit(1);
+        const isUnenrichedStub =
+          !row.place &&
+          !row.description &&
+          !row.label &&
+          row.unionId == null &&
+          row.latitude == null &&
+          row.longitude == null &&
+          attachedMedia.length === 0;
+        if (isUnenrichedStub) {
+          await db.delete(event).where(eq(event.id, row.id));
+        } else if (row.eventDate !== null) {
+          await db.update(event).set({ eventDate: null }).where(eq(event.id, row.id));
+        }
+      }
+      continue;
+    }
     if (matches.length === 0) {
       await db.insert(event).values({
         personId,
@@ -115,21 +144,21 @@ export async function syncBiographicalEvents(
 
 /** Internal transaction-aware primitive used by composite operations. */
 export async function createPersonInTransaction(db: Database, input: PersonInput): Promise<Person> {
-  assertValidPersonInput(input);
+  const { birthDate, deathDate } = normalizeAndAssertValidPersonInput(input);
   const [row] = await db
     .insert(person)
     .values({
       firstName: input.firstName,
       lastName: input.lastName,
       birthName: input.birthName?.trim() || null,
-      birthDate: input.birthDate ?? null,
-      deathDate: input.deathDate ?? null,
+      birthDate,
+      deathDate,
       gender: input.gender ?? null,
       livingStatus: input.livingStatus ?? null,
       visibility: input.visibility ?? "public",
     })
     .returning();
-  await syncBiographicalEvents(db, row.id, input.birthDate ?? null, input.deathDate ?? null);
+  await syncBiographicalEvents(db, row.id, birthDate, deathDate);
   return toPerson(row);
 }
 
@@ -167,23 +196,81 @@ export async function updatePerson(
       livingStatus: input.livingStatus !== undefined ? input.livingStatus : existing.livingStatus,
       visibility: input.visibility !== undefined ? input.visibility : existing.visibility,
     };
-    assertValidPersonInput(merged);
+    const { birthDate, deathDate } = normalizeAndAssertValidPersonInput(merged);
+    const clearedTypes = new Set<"naissance" | "décès">();
+    if (existing.birthDate !== null && birthDate === null) clearedTypes.add("naissance");
+    if (existing.deathDate !== null && deathDate === null) clearedTypes.add("décès");
+
     const [row] = await transactionalDb.update(person).set({
       firstName: merged.firstName,
       lastName: merged.lastName,
       birthName: merged.birthName?.trim() || null,
-      birthDate: merged.birthDate ?? null,
-      deathDate: merged.deathDate ?? null,
+      birthDate,
+      deathDate,
       gender: merged.gender ?? null,
       livingStatus: merged.livingStatus ?? null,
       visibility: merged.visibility ?? null,
     }).where(eq(person.id, id)).returning();
-    await syncBiographicalEvents(transactionalDb, row.id, merged.birthDate ?? null, merged.deathDate ?? null);
+    await syncBiographicalEvents(transactionalDb, row.id, birthDate, deathDate, { clearedTypes });
     return toPerson(row);
   });
 }
 
-export async function deletePerson(db: Database, id: number): Promise<void> {
+export async function deletePerson(
+  db: Database,
+  id: number,
+  options?: DeleteMediaFilesOptions,
+): Promise<void> {
   await getPersonById(db, id); // lève NotFoundError si absent
-  await db.delete(person).where(eq(person.id, id));
+
+  const personEvents = await db
+    .select({ id: event.id })
+    .from(event)
+    .where(eq(event.personId, id));
+  const preEventIds = personEvents.map((row) => row.id);
+  const mediaRows = await db
+    .select({ id: media.id, filename: media.filename })
+    .from(media)
+    .where(
+      preEventIds.length > 0
+        ? or(eq(media.personId, id), inArray(media.eventId, preEventIds))
+        : eq(media.personId, id),
+    );
+
+  const staged = await quarantineMediaFiles(mediaRows, options?.uploadDir);
+  try {
+    await runTransaction(db, async (tx) => {
+      const txEvents = await tx
+        .select({ id: event.id })
+        .from(event)
+        .where(eq(event.personId, id));
+      const txEventIds = txEvents.map((row) => row.id);
+
+      await tx.delete(media).where(eq(media.personId, id));
+      if (txEventIds.length > 0) {
+        await tx.delete(media).where(inArray(media.eventId, txEventIds));
+      }
+      await tx.delete(event).where(eq(event.personId, id));
+      await tx.delete(filiation).where(or(eq(filiation.parentId, id), eq(filiation.childId, id)));
+      await tx.delete(unionPartner).where(eq(unionPartner.personId, id));
+
+      const allUnions = await tx.select({ id: unions.id }).from(unions);
+      const remainingPartners = await tx.select({ unionId: unionPartner.unionId }).from(unionPartner);
+      const occupiedUnionIds = new Set(remainingPartners.map((row) => row.unionId));
+      const orphanUnionIds = allUnions
+        .map((row) => row.id)
+        .filter((unionId) => !occupiedUnionIds.has(unionId));
+      if (orphanUnionIds.length > 0) {
+        await tx.update(event).set({ unionId: null }).where(inArray(event.unionId, orphanUnionIds));
+        await tx.delete(unions).where(inArray(unions.id, orphanUnionIds));
+      }
+
+      await tx.delete(person).where(eq(person.id, id));
+    });
+  } catch (error) {
+    await restoreQuarantinedMediaFiles(staged);
+    throw error;
+  }
+
+  await unlinkQuarantinedMediaFiles(staged);
 }

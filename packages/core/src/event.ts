@@ -3,18 +3,22 @@
  * Liés à une Person (obligatoire) et optionnellement à une Union.
  */
 import { eq } from "drizzle-orm";
-import { event, type Database } from "@testvibe/db";
+import { event, media, type Database } from "@testvibe/db";
 import type { Event, EventInput, FamilyTimelineItem } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { listPersons } from "./person.js";
 import { normalizePlace, assertValidCoordinates } from "./geo.js";
 import { listCanonicalFamilyFacts } from "./projection.js";
+import { familyDateInputInterval, parseFamilyDateInput } from "./family-date-input.js";
+import {
+  quarantineMediaFiles,
+  restoreQuarantinedMediaFiles,
+  unlinkQuarantinedMediaFiles,
+  type DeleteMediaFilesOptions,
+} from "./media.js";
+import { runTransaction } from "./transaction.js";
 
-function isValidDate(value: string): boolean {
-  return !Number.isNaN(Date.parse(value));
-}
-
-function assertValidEventInput(input: EventInput): void {
+function normalizeAndAssertValidEventInput(input: EventInput): { eventDate: string | null } {
   if (!input.personId || input.personId <= 0) {
     throw new ValidationError("personId est requis et doit être > 0.");
   }
@@ -22,7 +26,8 @@ function assertValidEventInput(input: EventInput): void {
   if (!validTypes.includes(input.type as (typeof validTypes)[number])) {
     throw new ValidationError(`type invalide : ${input.type}`);
   }
-  if (input.eventDate != null && !isValidDate(input.eventDate)) {
+  const parsedDate = parseFamilyDateInput(input.eventDate);
+  if (!parsedDate.ok) {
     throw new ValidationError(`eventDate invalide : ${input.eventDate}`);
   }
   assertValidCoordinates(input.latitude, input.longitude);
@@ -32,6 +37,7 @@ function assertValidEventInput(input: EventInput): void {
   if (input.visibility != null && !["public", "family", "private"].includes(input.visibility)) {
     throw new ValidationError(`visibility invalide : ${input.visibility}`);
   }
+  return { eventDate: parsedDate.value };
 }
 
 function toEvent(row: typeof event.$inferSelect): Event {
@@ -51,7 +57,7 @@ function toEvent(row: typeof event.$inferSelect): Event {
 }
 
 export async function createEvent(db: Database, input: EventInput): Promise<Event> {
-  assertValidEventInput(input);
+  const { eventDate } = normalizeAndAssertValidEventInput(input);
   const [row] = await db
     .insert(event)
     .values({
@@ -59,7 +65,7 @@ export async function createEvent(db: Database, input: EventInput): Promise<Even
       unionId: input.unionId ?? null,
       type: input.type,
       label: input.label ?? null,
-      eventDate: input.eventDate ?? null,
+      eventDate,
       description: input.description ?? null,
       place: normalizePlace(input.place),
       latitude: input.latitude ?? null,
@@ -82,8 +88,8 @@ export async function listEventsByPerson(db: Database, personId: number): Promis
   const rows = await db.select().from(event).where(eq(event.personId, personId));
   // Sort chronologically (nulls last)
   rows.sort((a, b) => {
-    const da = a.eventDate ? new Date(a.eventDate).getTime() : Infinity;
-    const db2 = b.eventDate ? new Date(b.eventDate).getTime() : Infinity;
+    const da = familyDateInputInterval(a.eventDate)?.start ?? Infinity;
+    const db2 = familyDateInputInterval(b.eventDate)?.start ?? Infinity;
     return da - db2;
   });
   return rows.map(toEvent);
@@ -138,7 +144,7 @@ export async function updateEvent(
     longitude: input.longitude !== undefined ? input.longitude : existing.longitude,
     visibility: input.visibility !== undefined ? input.visibility : existing.visibility,
   };
-  assertValidEventInput(merged);
+  const { eventDate } = normalizeAndAssertValidEventInput(merged);
   const [row] = await db
     .update(event)
     .set({
@@ -146,7 +152,7 @@ export async function updateEvent(
       unionId: merged.unionId ?? null,
       type: merged.type,
       label: merged.label ?? null,
-      eventDate: merged.eventDate ?? null,
+      eventDate,
       description: merged.description ?? null,
       place: merged.place ?? null,
       latitude: merged.latitude ?? null,
@@ -158,9 +164,29 @@ export async function updateEvent(
   return toEvent(row);
 }
 
-export async function deleteEvent(db: Database, id: number): Promise<void> {
+export async function deleteEvent(
+  db: Database,
+  id: number,
+  options?: DeleteMediaFilesOptions,
+): Promise<void> {
   await getEventById(db, id);
-  await db.delete(event).where(eq(event.id, id));
+  const mediaRows = await db
+    .select({ id: media.id, filename: media.filename })
+    .from(media)
+    .where(eq(media.eventId, id));
+
+  const staged = await quarantineMediaFiles(mediaRows, options?.uploadDir);
+  try {
+    await runTransaction(db, async (tx) => {
+      await tx.delete(media).where(eq(media.eventId, id));
+      await tx.delete(event).where(eq(event.id, id));
+    });
+  } catch (error) {
+    await restoreQuarantinedMediaFiles(staged);
+    throw error;
+  }
+
+  await unlinkQuarantinedMediaFiles(staged);
 }
 
 /**

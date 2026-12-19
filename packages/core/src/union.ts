@@ -8,9 +8,14 @@ import type { Union, UnionInput } from "./types.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { normalizePlace, assertValidCoordinates } from "./geo.js";
 import { runTransaction } from "./transaction.js";
+import { isChronologicalFamilyDatePair, parseFamilyDateInput } from "./family-date-input.js";
 
-function isValidDate(value: string): boolean {
-  return !Number.isNaN(Date.parse(value));
+function normalizeDateField(value: string | null | undefined, fieldName: string): string | null {
+  const parsed = parseFamilyDateInput(value);
+  if (!parsed.ok) {
+    throw new ValidationError(`${fieldName} invalide : ${value}`);
+  }
+  return parsed.value;
 }
 
 async function assertPersonsExist(db: Database, personIds: number[]): Promise<void> {
@@ -22,19 +27,18 @@ async function assertPersonsExist(db: Database, personIds: number[]): Promise<vo
   }
 }
 
-function assertValidUnionInput(input: UnionInput): void {
+function normalizeAndAssertValidUnionInput(input: UnionInput): {
+  startDate: string | null;
+  endDate: string | null;
+} {
   if (!Array.isArray(input.personIds) || input.personIds.length === 0) {
     throw new ValidationError("Une Union doit référencer au moins une Person (personIds).");
   }
   if (new Set(input.personIds).size !== input.personIds.length) {
     throw new ValidationError("personIds contient des doublons.");
   }
-  if (input.startDate != null && !isValidDate(input.startDate)) {
-    throw new ValidationError(`startDate invalide : ${input.startDate}`);
-  }
-  if (input.endDate != null && !isValidDate(input.endDate)) {
-    throw new ValidationError(`endDate invalide : ${input.endDate}`);
-  }
+  const startDate = normalizeDateField(input.startDate, "startDate");
+  const endDate = normalizeDateField(input.endDate, "endDate");
   if (input.type != null && !["mariage", "pacs", "libre"].includes(input.type)) {
     throw new ValidationError(`type d'union invalide : ${input.type}`);
   }
@@ -42,15 +46,10 @@ function assertValidUnionInput(input: UnionInput): void {
   if (input.latitude != null && !input.place?.trim()) {
     throw new ValidationError("place est requis lorsque des coordonnées sont renseignées.");
   }
-  if (
-    input.startDate != null &&
-    input.endDate != null &&
-    isValidDate(input.startDate) &&
-    isValidDate(input.endDate) &&
-    new Date(input.endDate).getTime() < new Date(input.startDate).getTime()
-  ) {
+  if (!isChronologicalFamilyDatePair(startDate, endDate)) {
     throw new ValidationError("endDate ne peut pas être antérieure à startDate.");
   }
+  return { startDate, endDate };
 }
 
 async function loadUnion(db: Database, id: number): Promise<Union> {
@@ -76,12 +75,12 @@ async function loadUnion(db: Database, id: number): Promise<Union> {
 
 /** Internal transaction-aware primitive used by composite operations. */
 export async function createUnionInTransaction(db: Database, input: UnionInput): Promise<Union> {
-  assertValidUnionInput(input);
+  const { startDate, endDate } = normalizeAndAssertValidUnionInput(input);
   await assertPersonsExist(db, input.personIds);
   const [row] = await db.insert(unions).values({
     type: input.type ?? "libre",
-    startDate: input.startDate ?? null,
-    endDate: input.endDate ?? null,
+    startDate,
+    endDate,
     place: normalizePlace(input.place),
     latitude: input.latitude ?? null,
     longitude: input.longitude ?? null,
@@ -121,15 +120,15 @@ export async function updateUnion(
     longitude: input.longitude !== undefined ? input.longitude : existing.longitude,
     personIds: input.personIds ?? existing.personIds,
     };
-    assertValidUnionInput(merged);
+    const { startDate, endDate } = normalizeAndAssertValidUnionInput(merged);
     await assertPersonsExist(transactionalDb, merged.personIds);
 
     await transactionalDb
     .update(unions)
     .set({
       type: merged.type ?? "libre",
-      startDate: merged.startDate ?? null,
-      endDate: merged.endDate ?? null,
+      startDate,
+      endDate,
       place: normalizePlace(merged.place),
       latitude: merged.latitude ?? null,
       longitude: merged.longitude ?? null,
