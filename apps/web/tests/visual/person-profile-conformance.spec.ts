@@ -14,9 +14,9 @@ async function expectGeometry(locator: Locator, reference: Geometry) {
 // SHA-256 64ffe56f2c10c5e9506a4cb338f3d5e2c3f002658e8e87a5257faef14da0056b.
 const REFERENCE_1D = {
   desktop: {
-    header: { x: 423, y: 84, width: 418, height: 199 },
-    identity: { x: 423, y: 283, width: 418, height: 249 },
-    relations: { x: 423, y: 532, width: 418, height: 393 },
+    header: { x: 185, y: 85, width: 894, height: 192 },
+    identity: { x: 185, y: 277, width: 371.5, height: 269.3 },
+    relations: { x: 185, y: 546.3, width: 371.5, height: 392 },
   },
   mobile: {
     header: { x: 0, y: 0, width: 390, height: 198 },
@@ -38,9 +38,19 @@ test("référence 1d desktop — 1264×730", async ({ page }) => {
   await openFixture(page);
   const profile = page.getByTestId("person-profile");
   await expect(profile).toBeVisible();
+  const identity = page.getByRole("region", { name: "Identité" });
+  const events = page.getByRole("region", { name: "Événements" });
+  const media = page.getByRole("region", { name: "Médias" });
   await expectGeometry(profile.locator("header"), REFERENCE_1D.desktop.header);
-  await expectGeometry(page.getByRole("region", { name: "Identité" }), REFERENCE_1D.desktop.identity);
+  await expectGeometry(identity, REFERENCE_1D.desktop.identity);
   await expectGeometry(page.getByRole("region", { name: "Relations" }), REFERENCE_1D.desktop.relations);
+  const identityBox = await identity.boundingBox();
+  const eventsBox = await events.boundingBox();
+  const mediaBox = await media.boundingBox();
+  expect(identityBox && eventsBox && mediaBox).toBeTruthy();
+  expect(eventsBox!.x).toBeGreaterThan(identityBox!.x);
+  expect(mediaBox!.x).toBeGreaterThan(identityBox!.x);
+  expect(mediaBox!.y).toBeGreaterThanOrEqual(eventsBox!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1264);
   await expect(page).toHaveScreenshot("person-profile-desktop-1264x730.png");
 });

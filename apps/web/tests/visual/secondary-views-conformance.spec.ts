@@ -187,8 +187,8 @@ test("vraies surfaces — interactions, états et accessibilité", async ({ page
   await expectAccessibleControl(page.getByRole("button", { name: "Voir sur la carte" }).first());
   await page.getByLabel("Personne").selectOption("1");
   await expect(page).toHaveURL(/person=1/);
-  await page.getByLabel("De", { exact: true }).fill("1950-01-01");
-  await expect(page).toHaveURL(/from=1950-01-01/);
+  await page.getByLabel("De", { exact: true }).fill("1950");
+  await expect(page).toHaveURL(/from=1950/);
   await page.getByRole("button", { name: "Voir sur la carte" }).first().click();
   await expect(page.getByRole("dialog", { name: /Détail du lieu/ })).toBeVisible();
   await page.goto("/visual-fixtures/secondary?view=map&state=empty");
@@ -218,7 +218,7 @@ test("vraies surfaces — interactions, états et accessibilité", async ({ page
 });
 
 const referenceRegions: ReferenceRegion[] = [
-  { view: "fan", referenceRect: { x: 0, y: 0, width: 394, height: 39 }, expectedPadding: 20, actualHeight: 39, surface: (page) => page.getByTestId("family-tree-fan-chart") },
+  { view: "fan", referenceRect: { x: 0, y: 0, width: 394, height: 39 }, expectedPadding: 20, actualHeight: 39, surface: (page) => page.getByRole("region", { name: /Éventail d[’']ascendance/ }) },
   { view: "statistics", referenceRect: { x: 20, y: 70, width: 145, height: 65 }, expectedPadding: 12, surface: (page) => page.getByTestId("statistics-summary").locator(":scope > div").first() },
   { view: "map", referenceRect: { x: 3, y: 248, width: 103, height: 94 }, expectedPadding: 0, capturePadding: { x: 20, y: 40 }, surface: (page) => page.getByTestId("map-location-place").first() },
   { view: "gedcom", referenceRect: { x: 0, y: 0, width: 394, height: 39 }, expectedPadding: 20, actualHeight: 39, surface: (page) => page.getByRole("region", { name: "Importer un fichier GEDCOM" }) },

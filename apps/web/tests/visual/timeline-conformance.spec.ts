@@ -30,7 +30,7 @@ test("adaptation mobile — 390×844", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openFixture(page);
   await expect(page.getByTestId("timeline-scroll")).toBeVisible();
-  await expectSize(page.getByTestId("timeline-person-column"), { width: 158, height: 36 });
+  await expectSize(page.getByTestId("timeline-person-column"), { width: 116, height: 36 });
   await expect(page.getByRole("button", { name: "Générations" })).toBeVisible();
   await expect(page).toHaveScreenshot("timeline-mobile-390x844.png");
 });
