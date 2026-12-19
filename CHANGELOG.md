@@ -1,5 +1,20 @@
 # Changelog
 
+# [1.19.0](https://github.com/rgrente/testvibe/compare/v1.18.0...v1.19.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **security,db,docker:** harden admin auth, enable SQLite pragmas and non-root container ([#110](https://github.com/rgrente/testvibe/issues/110)) ([febad3e](https://github.com/rgrente/testvibe/commit/febad3e00d1271a5a0290c8dbe9f0b05a686fdf1))
+
+
+### Features
+
+* **backup,gedcom:** volume-safe NDJSON backup, /admin/backup UI and GEDCOM 5.5.1 fidelity ([#113](https://github.com/rgrente/testvibe/issues/113)) ([051f0a7](https://github.com/rgrente/testvibe/commit/051f0a795bc179c81f7c921a8b8dc2fe3b63ca70))
+* **dates,media,geocode:** support partial genealogy dates, strip EXIF, clean media and serialize Nominatim ([#111](https://github.com/rgrente/testvibe/issues/111)) ([323fbfc](https://github.com/rgrente/testvibe/commit/323fbfc03af65018ef8b7b654c7fc1b6e2f9902a))
+* **perf,privacy:** batch SQLite queries, cache SSR privacy view and refine living status ([#112](https://github.com/rgrente/testvibe/issues/112)) ([d28f3cc](https://github.com/rgrente/testvibe/commit/d28f3cc7ef794bc4d7f2b732edd6bcadfcc37372)), closes [#111](https://github.com/rgrente/testvibe/issues/111)
+* **web,ci:** deliver Vague 3 Sosa fan tree, mobile views, desktop profile, map/timeline UX, a11y and blocking visual CI ([#114](https://github.com/rgrente/testvibe/issues/114)) ([29d6c72](https://github.com/rgrente/testvibe/commit/29d6c725dc40b4ac7b48294ad6332edb2340ee67))
+
 # [1.18.0](https://github.com/rgrente/testvibe/compare/v1.17.0...v1.18.0) (2026-09-01)
 
 
