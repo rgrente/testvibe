@@ -1,3 +1,4 @@
+import "@/lib/web-privacy-cache";
 import { getMapLocationsForWeb, listAllPersonsForWeb, getAncestorIdsForWeb, getDescendantIdsForWeb } from "@testvibe/core";
 import CarteClient from "./CarteClient";
 

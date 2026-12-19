@@ -1,8 +1,5 @@
-import {
-  adminGetPerson,
-  adminListEventsByPerson,
-  adminDeleteEvent,
-} from "@testvibe/core";
+import * as core from "@testvibe/core";
+import type { Person, Visibility } from "@testvibe/core";
 import { revalidatePath } from "next/cache";
 import { redirect, notFound } from "next/navigation";
 import { createEventAction, updateEventAction } from "./actions";
@@ -12,6 +9,48 @@ import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { requireAdminMutation } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
+
+const VISIBILITY_RANK: Record<Visibility, number> = { public: 0, family: 1, private: 2 };
+
+function getCoreFn<T>(name: string): T | undefined {
+  try {
+    const value = (core as Record<string, unknown>)[name];
+    return typeof value === "function" ? (value as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveEffectiveVisibility(person: Person): Visibility {
+  const fn = getCoreFn<typeof core.effectiveVisibility>("effectiveVisibility");
+  return fn ? fn(person) : (person.visibility ?? "public");
+}
+
+function resolveStrictestVisibility(values: readonly Visibility[]): Visibility {
+  const fn = getCoreFn<typeof core.strictestVisibility>("strictestVisibility");
+  if (fn) return fn(values);
+  if (values.length === 0) return "private";
+  return values.reduce((strictest, value) => VISIBILITY_RANK[value] > VISIBILITY_RANK[strictest] ? value : strictest);
+}
+
+function visibilityBadgeProps(visibility: Visibility): { label: string; className: string } {
+  if (visibility === "family") {
+    return {
+      label: "Famille · Masqué en consultation publique",
+      className: "rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950",
+    };
+  }
+  if (visibility === "private") {
+    return {
+      label: "Privé · Masqué en consultation publique",
+      className: "rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-950",
+    };
+  }
+  return {
+    label: "Public",
+    className: "rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700",
+  };
+}
 
 interface PersonEventsPageProps {
   params: Promise<{ id: string }>;
@@ -25,7 +64,7 @@ async function deleteEventAction(formData: FormData) {
   const personId = Number(formData.get("personId"));
   if (!id) return;
   try {
-    await adminDeleteEvent(id);
+    await core.adminDeleteEvent(id);
   } catch {
     // Ignore si déjà supprimé
   }
@@ -41,12 +80,13 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
 
   let person;
   try {
-    person = await adminGetPerson(id);
+    person = await core.adminGetPerson(id);
   } catch {
     notFound();
   }
 
-  const events = await adminListEventsByPerson(id);
+  const events = await core.adminListEventsByPerson(id);
+  const personVisibility = resolveEffectiveVisibility(person);
 
   const EVENT_TYPE_LABELS: Record<string, string> = {
     "naissance": "Naissance",
@@ -58,23 +98,32 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold text-slate-900">
           Événements — {person.firstName} {person.lastName}
         </h1>
         <Link
           href={`/admin/persons/${id}/edit`}
-          className="text-sm text-slate-500 hover:text-slate-800 underline"
+          className="inline-flex min-h-11 items-center text-sm text-slate-600 underline hover:text-slate-900"
         >
           ← Retour à la fiche
         </Link>
       </div>
 
+      {personVisibility !== "public" && (
+        <p
+          role="status"
+          className="mb-6 rounded-[var(--radius-md)] border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          Cette personne est actuellement réglée sur « {personVisibility === "family" ? "Famille" : "Privé"} » (Masqué en consultation publique) : tous ses événements et médias sont automatiquement masqués sur le site public.
+        </p>
+      )}
+
       {/* Formulaire d'ajout */}
       <section className="mb-8 rounded-lg border border-slate-200 p-6">
         <h2 className="mb-4 font-semibold text-slate-800">Ajouter un événement</h2>
         {error && (
-          <p className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
             {error === "champs_requis" ? "Type obligatoire." : "Données invalides."}
           </p>
         )}
@@ -88,7 +137,7 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
               id="type"
               name="type"
               required
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
             >
               <option value="naissance">Naissance</option>
               <option value="décès">Décès</option>
@@ -111,15 +160,24 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
               name="label"
               type="text"
               placeholder="Ex: Voyage en Asie, Diplôme…"
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
             />
           </div>
-          <label className="text-sm font-medium text-slate-700">
-            Visibilité
-            <select name="visibility" defaultValue="family" className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-              <option value="public">Public</option><option value="family">Famille</option><option value="private">Privé</option>
+          <div>
+            <label htmlFor="visibility" className="mb-1 block text-sm font-medium text-slate-700">
+              Visibilité
+            </label>
+            <select
+              id="visibility"
+              name="visibility"
+              defaultValue="public"
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
+            >
+              <option value="public">Public (visible sur le site)</option>
+              <option value="family">Famille (masqué en consultation publique)</option>
+              <option value="private">Privé (administration uniquement)</option>
             </select>
-          </label>
+          </div>
           <div className="sm:col-span-2">
             <label htmlFor="description" className="mb-1 block text-sm font-medium text-slate-700">
               Description
@@ -128,7 +186,7 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
               id="description"
               name="description"
               rows={2}
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
             />
           </div>
           <div className="sm:col-span-2">
@@ -140,7 +198,7 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
           <div className="flex items-end">
             <button
               type="submit"
-              className="rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              className="inline-flex min-h-11 items-center justify-center rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
             >
               Ajouter
             </button>
@@ -154,70 +212,82 @@ export default async function PersonEventsPage({ params, searchParams }: PersonE
           Événements ({events.length})
         </h2>
         {events.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucun événement enregistré.</p>
+          <p className="text-sm text-slate-600">Aucun événement enregistré.</p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {events.map((ev) => (
-              <li key={ev.id} className="px-4 py-4">
-                <form action={updateEventAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input type="hidden" name="id" value={ev.id} />
-                  <input type="hidden" name="personId" value={id} />
-                  <label className="text-xs font-medium text-slate-700">
-                    Type *
-                    <select name="type" defaultValue={ev.type} required className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-                      {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <FamilyDateInput
-                    id={`eventDate-${ev.id}`}
-                    name="eventDate"
-                    label="Date"
-                    defaultValue={ev.eventDate}
-                    labelClassName="mb-1 block text-xs font-medium text-slate-700"
-                  />
-                  <label className="text-xs font-medium text-slate-700 sm:col-span-2">
-                    Libellé
-                    <input name="label" type="text" defaultValue={ev.label ?? ""} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
-                  <label className="text-xs font-medium text-slate-700">
-                    Visibilité
-                    <select name="visibility" defaultValue={ev.visibility ?? "public"} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-                      <option value="public">Public</option><option value="family">Famille</option><option value="private">Privé</option>
-                    </select>
-                  </label>
-                  <label className="text-xs font-medium text-slate-700 sm:col-span-2">
-                    Description
-                    <textarea name="description" rows={2} defaultValue={ev.description ?? ""} className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm" />
-                  </label>
-                  <div className="sm:col-span-2">
-                    <label htmlFor={`place-${ev.id}`} className="text-xs font-medium text-slate-700">
-                      Lieu
-                    </label>
-                    <PlaceAutocomplete
-                      inputId={`place-${ev.id}`}
-                      defaultPlace={ev.place ?? ""}
-                      defaultLatitude={ev.latitude}
-                      defaultLongitude={ev.longitude}
-                    />
+            {events.map((ev) => {
+              const effectiveEvVisibility = resolveStrictestVisibility([
+                ev.visibility ?? "public",
+                personVisibility,
+              ]);
+              const badge = visibilityBadgeProps(effectiveEvVisibility);
+              return (
+                <li key={ev.id} className="px-4 py-4">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <span className={badge.className}>{badge.label}</span>
                   </div>
-                  <button type="submit" className="w-fit rounded-sm bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700">
-                    Modifier
-                  </button>
-                </form>
-                <form action={deleteEventAction} className="mt-2">
-                  <input type="hidden" name="id" value={ev.id} />
-                  <input type="hidden" name="personId" value={id} />
-                  <button
-                    type="submit"
-                    className="rounded-sm border border-red-200 px-3 py-1 text-xs text-red-600 hover:bg-red-50"
-                  >
-                    Supprimer
-                  </button>
-                </form>
-              </li>
-            ))}
+                  <form action={updateEventAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input type="hidden" name="id" value={ev.id} />
+                    <input type="hidden" name="personId" value={id} />
+                    <label className="text-xs font-medium text-slate-700">
+                      Type *
+                      <select name="type" defaultValue={ev.type} required className="mt-1 block min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm">
+                        {Object.entries(EVENT_TYPE_LABELS).map(([value, label]) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <FamilyDateInput
+                      id={`eventDate-${ev.id}`}
+                      name="eventDate"
+                      label="Date"
+                      defaultValue={ev.eventDate}
+                      labelClassName="mb-1 block text-xs font-medium text-slate-700"
+                    />
+                    <label className="text-xs font-medium text-slate-700 sm:col-span-2">
+                      Libellé
+                      <input name="label" type="text" defaultValue={ev.label ?? ""} className="mt-1 block min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700">
+                      Visibilité
+                      <select name="visibility" defaultValue={ev.visibility ?? "public"} className="mt-1 block min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm">
+                        <option value="public">Public (visible sur le site)</option>
+                        <option value="family">Famille (masqué en consultation publique)</option>
+                        <option value="private">Privé (administration uniquement)</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-slate-700 sm:col-span-2">
+                      Description
+                      <textarea name="description" rows={2} defaultValue={ev.description ?? ""} className="mt-1 block min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm" />
+                    </label>
+                    <div className="sm:col-span-2">
+                      <label htmlFor={`place-${ev.id}`} className="text-xs font-medium text-slate-700">
+                        Lieu
+                      </label>
+                      <PlaceAutocomplete
+                        inputId={`place-${ev.id}`}
+                        defaultPlace={ev.place ?? ""}
+                        defaultLatitude={ev.latitude}
+                        defaultLongitude={ev.longitude}
+                      />
+                    </div>
+                    <button type="submit" className="inline-flex min-h-11 w-fit items-center justify-center rounded-sm bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 sm:text-sm">
+                      Modifier
+                    </button>
+                  </form>
+                  <form action={deleteEventAction} className="mt-2">
+                    <input type="hidden" name="id" value={ev.id} />
+                    <input type="hidden" name="personId" value={id} />
+                    <button
+                      type="submit"
+                      className="inline-flex min-h-11 items-center justify-center rounded-sm border border-red-200 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 sm:text-sm"
+                    >
+                      Supprimer
+                    </button>
+                  </form>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

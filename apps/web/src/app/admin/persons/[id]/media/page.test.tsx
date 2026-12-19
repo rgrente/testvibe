@@ -8,7 +8,11 @@ const coreMocks = vi.hoisted(() => ({
   adminListMediaByPerson: vi.fn(),
 }));
 
-vi.mock("@testvibe/core", () => coreMocks);
+vi.mock("@testvibe/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@testvibe/core")>(),
+  adminGetPerson: coreMocks.adminGetPerson,
+  adminListMediaByPerson: coreMocks.adminListMediaByPerson,
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   notFound: vi.fn(() => {
@@ -49,6 +53,7 @@ describe("PersonMediaPage", () => {
       id: 7,
       firstName: "Marie",
       lastName: "Curie",
+      visibility: "public",
     });
   });
 
@@ -102,6 +107,7 @@ describe("PersonMediaPage", () => {
     expect(container.innerHTML).not.toContain("transition-opacity");
 
     expect(screen.getByText("Public")).toBeInTheDocument();
+    expect(screen.getByText("Famille · Masqué en consultation publique")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Supprimer le média Portrait 1903.jpg" })).toHaveClass(
       "min-h-11",
       "min-w-11",
@@ -111,5 +117,35 @@ describe("PersonMediaPage", () => {
       "min-w-11",
     );
     expect(screen.getByRole("link", { name: "Ouvrir" })).toHaveClass("min-h-11");
+  });
+
+  it("affiche le bandeau d'héritage et masque les vignettes publiques quand la personne est Famille", async () => {
+    coreMocks.adminGetPerson.mockResolvedValue({
+      id: 7,
+      firstName: "Léni",
+      lastName: "Famille",
+      visibility: "family",
+    });
+    coreMocks.adminListMediaByPerson.mockResolvedValue([
+      {
+        id: 1,
+        personId: 7,
+        eventId: null,
+        filename: "portrait.jpg",
+        originalName: "Portrait public.jpg",
+        mimeType: "image/jpeg",
+        size: 12288,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        visibility: "public",
+      },
+    ]);
+
+    const tree = await PersonMediaPage({ params: Promise.resolve({ id: "7" }) });
+    render(tree);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Cette personne est actuellement réglée sur « Famille » (Masqué en consultation publique)",
+    );
+    expect(screen.getByText("Masqué en consultation publique")).toBeInTheDocument();
   });
 });

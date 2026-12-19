@@ -16,7 +16,7 @@ describe("MediaUploadForm", () => {
     render(<MediaUploadForm personId={12} />);
     const select = screen.getByLabelText("Visibilité");
     expect(select).toHaveValue("public");
-    expect(screen.getByRole("option", { name: "Public (visible sur la fiche publique)" })).toHaveValue("public");
+    expect(screen.getByRole("option", { name: "Public (visible sur le site)" })).toHaveValue("public");
     expect(screen.getByRole("option", { name: "Famille (masqué en consultation publique)" })).toHaveValue("family");
     expect(screen.getByRole("option", { name: "Privé (administration uniquement)" })).toHaveValue("private");
     expect(screen.getByText(/EXIF.*retirées automatiquement/)).toBeInTheDocument();

@@ -1,3 +1,4 @@
+import "@/lib/web-privacy-cache";
 import { getFamilyAnniversariesForWeb, getUpcomingFamilyAnniversariesForWeb, isCompleteCalendarDate, localCalendarDate, type FamilyAnniversary, type UpcomingFamilyAnniversary } from "@testvibe/core";
 import Link from "next/link";
 import { FamilyAnniversaries } from "../../components/FamilyAnniversaries";

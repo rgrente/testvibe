@@ -11,7 +11,11 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock("@testvibe/core", () => mocks);
+vi.mock("@testvibe/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@testvibe/core")>(),
+  adminGetPerson: mocks.adminGetPerson,
+  adminUpdatePerson: mocks.adminUpdatePerson,
+}));
 vi.mock("@/lib/session", () => ({ requireAdminMutation: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -84,6 +88,43 @@ describe("EditPersonPage", () => {
     expect(mocks.adminUpdatePerson).toHaveBeenCalledWith(4, expect.objectContaining({
       birthDate: "1956-04",
       deathDate: "2008-04-12",
+      livingStatus: null,
     }));
+  });
+
+  it("préserve livingStatus null, affiche effectiveVisibility et protège le lien public quand la fiche est masquée", async () => {
+    mocks.adminGetPerson.mockResolvedValue({
+      id: 4,
+      firstName: "Léni",
+      lastName: "Jeune",
+      birthName: null,
+      birthDate: "2016-09-14",
+      deathDate: null,
+      gender: "X",
+      livingStatus: null,
+      visibility: null,
+    });
+
+    const element = await EditPersonPage({
+      params: Promise.resolve({ id: "4" }),
+      searchParams: Promise.resolve({}),
+    });
+    render(element);
+
+    expect(screen.getByRole("combobox", { name: "Statut de vie" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Visibilité" })).toHaveValue("family");
+    expect(screen.queryByRole("link", { name: /Voir la fiche publique/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Masqué en consultation publique")).toBeInTheDocument();
+    expect(screen.getByText(/La fiche \/persons\/4 est masquée aux visiteurs/)).toBeInTheDocument();
+  });
+
+  it("affiche le lien Voir la fiche publique lorsque effectiveVisibility est public", async () => {
+    const element = await EditPersonPage({
+      params: Promise.resolve({ id: "4" }),
+      searchParams: Promise.resolve({}),
+    });
+    render(element);
+
+    expect(screen.getByRole("link", { name: "Voir la fiche publique →" })).toHaveAttribute("href", "/persons/4");
   });
 });

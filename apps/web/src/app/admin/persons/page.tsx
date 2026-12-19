@@ -1,4 +1,5 @@
-import { adminListPersons, adminCreatePerson, adminDeletePerson } from "@testvibe/core";
+import * as core from "@testvibe/core";
+import type { Person, Visibility } from "@testvibe/core";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -7,6 +8,66 @@ import { FamilyDateInput } from "@/components/FamilyDateInput";
 import { DEATH_BEFORE_BIRTH_ERROR, parseFamilyDateInput } from "@/lib/family-date";
 
 export const dynamic = "force-dynamic";
+
+function getCoreFn<T>(name: string): T | undefined {
+  try {
+    const value = (core as Record<string, unknown>)[name];
+    return typeof value === "function" ? (value as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveEffectiveVisibility(person: Person): Visibility {
+  const fn = getCoreFn<typeof core.effectiveVisibility>("effectiveVisibility");
+  return fn ? fn(person) : (person.visibility ?? "public");
+}
+
+function resolveDisplayLivingStatus(person: Person): "living" | "deceased" | "unknown" {
+  const fn = getCoreFn<typeof core.inferDisplayLivingStatus>("inferDisplayLivingStatus");
+  if (fn) return fn(person);
+  if (person.livingStatus === "living" || person.livingStatus === "deceased") return person.livingStatus;
+  return person.deathDate ? "deceased" : "unknown";
+}
+
+function livingBadgeProps(person: Person): { label: string; className: string } {
+  const status = resolveDisplayLivingStatus(person);
+  if (status === "deceased") {
+    return {
+      label: "Décédé·e",
+      className: "rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-slate-700",
+    };
+  }
+  if (status === "unknown") {
+    return {
+      label: "Inconnu",
+      className: "rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-amber-900",
+    };
+  }
+  return {
+    label: "Vivant·e",
+    className: "rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 family-tree-mono text-[10px] font-semibold uppercase text-emerald-800",
+  };
+}
+
+function visibilityBadgeProps(visibility: Visibility): { label: string; className: string } {
+  if (visibility === "family") {
+    return {
+      label: "Famille · Masqué en consultation publique",
+      className: "rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950",
+    };
+  }
+  if (visibility === "private") {
+    return {
+      label: "Privé · Masqué en consultation publique",
+      className: "rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-950",
+    };
+  }
+  return {
+    label: "Public",
+    className: "rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700",
+  };
+}
 
 // ─── Server Actions ──────────────────────────────────────────────────────────
 
@@ -19,8 +80,13 @@ async function createPersonAction(formData: FormData) {
   const parsedBirthDate = parseFamilyDateInput(formData.get("birthDate")?.toString());
   const parsedDeathDate = parseFamilyDateInput(formData.get("deathDate")?.toString());
   const gender = formData.get("gender")?.toString().trim() || null;
-  const livingStatus = formData.get("livingStatus")?.toString() as "living" | "deceased" | undefined;
-  const visibility = formData.get("visibility")?.toString() as "public" | "family" | "private" | undefined;
+  const rawLiving = formData.get("livingStatus")?.toString() ?? "";
+  const livingStatus = rawLiving === "living" || rawLiving === "deceased" ? rawLiving : null;
+  const rawVisibility = formData.get("visibility")?.toString();
+  const visibility =
+    rawVisibility === "public" || rawVisibility === "family" || rawVisibility === "private"
+      ? rawVisibility
+      : undefined;
 
   if (!firstName || !lastName) {
     redirect("/admin/persons?error=champs_requis");
@@ -30,7 +96,7 @@ async function createPersonAction(formData: FormData) {
   }
 
   try {
-    await adminCreatePerson({
+    await core.adminCreatePerson({
       firstName,
       lastName,
       birthName,
@@ -53,7 +119,7 @@ async function deletePersonAction(formData: FormData) {
   const id = Number(formData.get("id"));
   if (!id || Number.isNaN(id)) return;
   try {
-    await adminDeletePerson(id);
+    await core.adminDeletePerson(id);
   } catch {
     // Ignoré : la personne peut ne pas exister (déjà supprimée)
   }
@@ -69,7 +135,7 @@ interface PersonsPageProps {
 
 export default async function PersonsPage({ searchParams }: PersonsPageProps) {
   const { error } = await searchParams;
-  const persons = await adminListPersons();
+  const persons = await core.adminListPersons();
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
@@ -79,7 +145,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
       <section className="mb-8 rounded-lg border border-slate-200 p-6">
         <h2 className="mb-4 font-semibold text-slate-800">Créer une personne</h2>
         {error && (
-          <p className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="mb-4 rounded-sm border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
             {error === "champs_requis" ? "Prénom et nom sont obligatoires." : "Données invalides."}
           </p>
         )}
@@ -93,7 +159,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
               name="firstName"
               type="text"
               required
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
             />
           </div>
           <div>
@@ -105,7 +171,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
               name="lastName"
               type="text"
               required
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
             />
           </div>
           <div>
@@ -116,7 +182,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
               id="birthName"
               name="birthName"
               type="text"
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 px-3 py-2 text-base sm:text-sm"
             />
           </div>
           <FamilyDateInput
@@ -138,7 +204,7 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
             <select
               id="gender"
               name="gender"
-              className="w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
             >
               <option value="">—</option>
               <option value="M">Masculin</option>
@@ -146,22 +212,44 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
               <option value="autre">Autre</option>
             </select>
           </div>
-          <label className="text-sm font-medium text-slate-700">
-            Statut de vie
-            <select name="livingStatus" defaultValue="living" className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-              <option value="living">Vivant</option><option value="deceased">Décédé</option>
+          <div>
+            <label htmlFor="livingStatus" className="mb-1 block text-sm font-medium text-slate-700">
+              Statut de vie
+            </label>
+            <select
+              id="livingStatus"
+              name="livingStatus"
+              defaultValue=""
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
+            >
+              <option value="">Inconnu (déduit automatiquement des dates)</option>
+              <option value="living">Vivant·e</option>
+              <option value="deceased">Décédé·e</option>
             </select>
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Visibilité
-            <select name="visibility" defaultValue="public" className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm">
-              <option value="public">Public</option><option value="family">Famille</option><option value="private">Privé</option>
+          </div>
+          <div>
+            <label htmlFor="visibility" className="mb-1 block text-sm font-medium text-slate-700">
+              Visibilité
+            </label>
+            <select
+              id="visibility"
+              name="visibility"
+              defaultValue="public"
+              aria-describedby="person-visibility-hint"
+              className="min-h-11 w-full rounded-sm border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm"
+            >
+              <option value="public">Public (visible sur le site)</option>
+              <option value="family">Famille (masqué en consultation publique)</option>
+              <option value="private">Privé (administration uniquement)</option>
             </select>
-          </label>
+            <p id="person-visibility-hint" className="mt-1 text-xs font-normal text-slate-600">
+              Tant que l’accès lecteur familial n’est pas activé, « Famille » et « Privé » masquent tous deux la fiche sur le site public.
+            </p>
+          </div>
           <div className="flex items-end">
             <button
               type="submit"
-              className="rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              className="inline-flex min-h-11 items-center justify-center rounded-sm bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
             >
               Créer
             </button>
@@ -175,45 +263,57 @@ export default async function PersonsPage({ searchParams }: PersonsPageProps) {
           Personnes existantes ({persons.length})
         </h2>
         {persons.length === 0 ? (
-          <p className="text-sm text-slate-500">Aucune personne enregistrée.</p>
+          <p className="text-sm text-slate-600">Aucune personne enregistrée.</p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {persons.map((p) => (
-              <li key={p.id} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <span className="font-medium text-slate-900">
-                    {p.firstName} {p.lastName}
-                  </span>
-                  <span className="ml-2 text-sm text-slate-500">
-                    {p.birthDate ? `né·e ${p.birthDate}` : ""}
-                    {p.deathDate ? ` — décédé·e ${p.deathDate}` : ""}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <Link
-                    href={`/admin/persons/${p.id}/edit`}
-                    className="rounded-sm border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50"
-                  >
-                    Modifier
-                  </Link>
-                  <form action={deletePersonAction}>
-                    <input type="hidden" name="id" value={p.id} />
-                    <button
-                      type="submit"
-                      className="rounded-sm border border-red-200 px-3 py-1 text-xs text-red-600 hover:bg-red-50"
+            {persons.map((p) => {
+              const livingBadge = livingBadgeProps(p);
+              const visBadge = visibilityBadgeProps(resolveEffectiveVisibility(p));
+              return (
+                <li key={p.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-slate-900">
+                        {p.firstName} {p.lastName}
+                      </span>
+                      {(p.birthDate || p.deathDate) && (
+                        <span className="text-sm text-slate-600">
+                          {p.birthDate ? `né·e ${p.birthDate}` : ""}
+                          {p.deathDate ? `${p.birthDate ? " — " : ""}décédé·e ${p.deathDate}` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <span className={livingBadge.className}>{livingBadge.label}</span>
+                      <span className={visBadge.className}>{visBadge.label}</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Link
+                      href={`/admin/persons/${p.id}/edit`}
+                      className="inline-flex min-h-11 items-center justify-center rounded-sm border border-slate-300 px-3 py-1 text-xs font-medium hover:bg-slate-50 sm:text-sm"
                     >
-                      Supprimer
-                    </button>
-                  </form>
-                </div>
-              </li>
-            ))}
+                      Modifier
+                    </Link>
+                    <form action={deletePersonAction}>
+                      <input type="hidden" name="id" value={p.id} />
+                      <button
+                        type="submit"
+                        className="inline-flex min-h-11 items-center justify-center rounded-sm border border-red-200 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50 sm:text-sm"
+                      >
+                        Supprimer
+                      </button>
+                    </form>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
 
-      <p className="mt-8 text-sm text-slate-500">
-        <Link href="/admin" className="underline hover:text-slate-800">
+      <p className="mt-8 text-sm text-slate-600">
+        <Link href="/admin" className="inline-flex min-h-11 items-center underline hover:text-slate-900">
           ← Retour au mode édition
         </Link>
       </p>

@@ -15,7 +15,8 @@ const { getPersonForWeb, getPersonTimelineForWeb, getPersonMediaForWeb, getFamil
   };
 });
 
-vi.mock("@testvibe/core", () => ({
+vi.mock("@testvibe/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@testvibe/core")>(),
   getPersonForWeb,
   getPersonTimelineForWeb,
   getPersonMediaForWeb,
