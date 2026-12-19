@@ -6,8 +6,13 @@ import {
   parseNominatimResponse,
   parsePhotonResponse,
   geocodeSuggestions,
+  resetGeocodeStateForTests,
   DEFAULT_GEOCODE_PROVIDER,
   DEFAULT_GEOCODE_USER_AGENT,
+  GEOCODE_CACHE_TTL_MS,
+  MAX_GEOCODE_CACHE_ENTRIES,
+  MAX_GEOCODE_QUERY_LENGTH,
+  NOMINATIM_MIN_INTERVAL_MS,
 } from "./geocode";
 
 describe("getGeocodeProvider", () => {
@@ -18,8 +23,10 @@ describe("getGeocodeProvider", () => {
     );
   });
 
-  it("retourne photon quand configuré", () => {
+  it("retourne photon ou none quand configuré", () => {
     expect(getGeocodeProvider({ GEOCODE_PROVIDER: "photon" })).toBe("photon");
+    expect(getGeocodeProvider({ GEOCODE_PROVIDER: "none" })).toBe("none");
+    expect(getGeocodeProvider({ GEOCODE_PROVIDER: "  NONE " })).toBe("none");
   });
 });
 
@@ -115,6 +122,7 @@ describe("parsePhotonResponse", () => {
 describe("geocodeSuggestions", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    resetGeocodeStateForTests();
   });
 
   it("interroge le fournisseur avec un User-Agent conforme et renvoie les suggestions", async () => {
@@ -211,5 +219,143 @@ describe("geocodeSuggestions", () => {
       now: () => 1_000_000,
     });
     expect(suggestions).toEqual([]);
+  });
+
+  it("ne fait aucun appel réseau pour GEOCODE_PROVIDER=none ou q hors bornes (2..160)", async () => {
+    const fetchFn = vi.fn();
+    expect(
+      await geocodeSuggestions("Paris", { env: { GEOCODE_PROVIDER: "none" }, fetchFn }),
+    ).toEqual([]);
+    expect(
+      await geocodeSuggestions("P", { env: { GEOCODE_PROVIDER: "nominatim" }, fetchFn }),
+    ).toEqual([]);
+    expect(
+      await geocodeSuggestions("a".repeat(MAX_GEOCODE_QUERY_LENGTH + 1), {
+        env: { GEOCODE_PROVIDER: "nominatim" },
+        fetchFn,
+      }),
+    ).toEqual([]);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("sérialise 3 appels Nominatim concurrents avec >= 1000 ms entre chaque départ", async () => {
+    let clock = 10_000;
+    const starts: number[] = [];
+    const sleep = vi.fn(async (ms: number) => {
+      clock += ms;
+    });
+    const fetchFn = vi.fn(async (url: URL) => {
+      starts.push(clock);
+      return {
+        ok: true,
+        json: async () => [
+          { display_name: url.searchParams.get("q"), lat: "48.85", lon: "2.35" },
+        ],
+      };
+    });
+
+    const results = await Promise.all([
+      geocodeSuggestions("Paris", {
+        env: { GEOCODE_PROVIDER: "nominatim" },
+        fetchFn: fetchFn as unknown as typeof fetch,
+        now: () => clock,
+        sleep,
+      }),
+      geocodeSuggestions("Lyon", {
+        env: { GEOCODE_PROVIDER: "nominatim" },
+        fetchFn: fetchFn as unknown as typeof fetch,
+        now: () => clock,
+        sleep,
+      }),
+      geocodeSuggestions("Bordeaux", {
+        env: { GEOCODE_PROVIDER: "nominatim" },
+        fetchFn: fetchFn as unknown as typeof fetch,
+        now: () => clock,
+        sleep,
+      }),
+    ]);
+
+    expect(results.map((r) => r[0].label)).toEqual(["Paris", "Lyon", "Bordeaux"]);
+    expect(starts).toHaveLength(3);
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(NOMINATIM_MIN_INTERVAL_MS);
+    expect(starts[2] - starts[1]).toBeGreaterThanOrEqual(NOMINATIM_MIN_INTERVAL_MS);
+  });
+
+  it("ne met jamais en cache les erreurs réseau, HTTP 503 ou JSON invalide", async () => {
+    const fetchFn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("invalid json");
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          features: [
+            {
+              properties: { name: "Rennes" },
+              geometry: { coordinates: [-1.67, 48.11] },
+            },
+          ],
+        }),
+      });
+
+    const opts = { env: { GEOCODE_PROVIDER: "photon" }, fetchFn, now: () => 5_000 };
+    expect(await geocodeSuggestions("Rennes", opts)).toEqual([]);
+    expect(await geocodeSuggestions("Rennes", opts)).toEqual([]);
+    expect(await geocodeSuggestions("Rennes", opts)).toEqual([]);
+    expect(await geocodeSuggestions("Rennes", opts)).toEqual([
+      { label: "Rennes", latitude: 48.11, longitude: -1.67 },
+    ]);
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+  });
+
+  it("applique l'expiration TTL et l'éviction LRU (200 entrées max)", async () => {
+    let clock = 1_000;
+    const fetchFn = vi.fn(async (url: URL) => ({
+      ok: true,
+      json: async () => ({
+        features: [
+          {
+            properties: { name: url.searchParams.get("q") },
+            geometry: { coordinates: [2, 48] },
+          },
+        ],
+      }),
+    }));
+    const opts = {
+      env: { GEOCODE_PROVIDER: "photon" },
+      fetchFn: fetchFn as unknown as typeof fetch,
+      now: () => clock,
+    };
+
+    // Remplit le cache à capacité maximale (0..199)
+    for (let i = 0; i < MAX_GEOCODE_CACHE_ENTRIES; i += 1) {
+      await geocodeSuggestions(`Ville-${i}`, opts);
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES);
+
+    // Accède à Ville-0 pour la rafraîchir (Ville-1 devient la moins récente)
+    await geocodeSuggestions("Ville-0", opts);
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES);
+
+    // Ajoute une 201e entrée → éviction de Ville-1, conservation de Ville-0
+    await geocodeSuggestions("Ville-200", opts);
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES + 1);
+
+    await geocodeSuggestions("Ville-0", opts);
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES + 1);
+
+    await geocodeSuggestions("Ville-1", opts);
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES + 2);
+
+    // Expiration TTL après 15 minutes
+    clock += GEOCODE_CACHE_TTL_MS + 1;
+    await geocodeSuggestions("Ville-0", opts);
+    expect(fetchFn).toHaveBeenCalledTimes(MAX_GEOCODE_CACHE_ENTRIES + 3);
   });
 });

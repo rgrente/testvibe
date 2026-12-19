@@ -314,4 +314,21 @@ describe("PlaceAutocomplete", () => {
     }
     expect(input).not.toHaveAttribute("aria-activedescendant");
   });
+
+  it("borne la saisie à 160 caractères et annonce les états hors role=listbox avec contraste AA", async () => {
+    mockFetchSuccess([]);
+    const { container } = render(<PlaceAutocomplete debounceMs={0} />);
+    const input = screen.getByRole("combobox");
+    expect(input).toHaveAttribute("maxlength", "160");
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "a".repeat(161) } });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "Par" } });
+    const statusText = await screen.findByText("Aucun résultat.");
+    expect(statusText.closest('[role="listbox"]')).toBeNull();
+    expect(statusText.closest('[aria-live="polite"]')).not.toBeNull();
+    expect(container.innerHTML).not.toContain("text-slate-400");
+  });
 });

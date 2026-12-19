@@ -55,6 +55,7 @@ export interface PlaceAutocompleteProps {
 
 const DEFAULT_MIN_CHARS = 2;
 const DEFAULT_DEBOUNCE_MS = 300;
+const MAX_PLACE_QUERY_LENGTH = 160;
 
 function toInputValue(value: number | null | undefined): string {
   return value == null || Number.isNaN(value) ? "" : String(value);
@@ -98,7 +99,7 @@ export default function PlaceAutocomplete({
   // n'écrase une saisie plus récente).
   useEffect(() => {
     const text = placeValue.trim();
-    if (!open || text.length < minChars) {
+    if (!open || text.length < minChars || text.length > MAX_PLACE_QUERY_LENGTH) {
       setSuggestions([]);
       setLoading(false);
       return;
@@ -159,7 +160,9 @@ export default function PlaceAutocomplete({
   };
 
   const inputClass =
-    "w-full rounded-sm border border-slate-300 px-3 py-2 text-sm";
+    "min-h-11 w-full rounded-[var(--radius-md)] border border-slate-300 bg-[var(--color-surface)] px-3 py-2 text-base text-slate-900 sm:text-sm";
+  const showListbox = open && suggestions.length > 0;
+  const showStatus = open && placeValue.trim().length >= minChars;
 
   return (
     <div className={className}>
@@ -168,8 +171,9 @@ export default function PlaceAutocomplete({
           id={inputId}
           type="text"
           role="combobox"
-          aria-expanded={open}
-          aria-controls={open ? listboxId : undefined}
+          maxLength={MAX_PLACE_QUERY_LENGTH}
+          aria-expanded={showListbox}
+          aria-controls={showListbox ? listboxId : undefined}
           aria-activedescendant={
             activeSuggestion ? `${listboxId}-option-${activeIndex}` : undefined
           }
@@ -206,28 +210,30 @@ export default function PlaceAutocomplete({
           className={inputClass}
         />
 
-        {open && placeValue.trim().length >= minChars && (
-          <div
-            id={listboxId}
-            role="listbox"
-            className="mt-1 overflow-hidden rounded-sm border border-slate-200 bg-white shadow-sm"
-          >
+        {showStatus && (loading || (error && !suggestions.length) || (!error && suggestions.length === 0)) && (
+          <div aria-live="polite" className="mt-1 rounded-[var(--radius-md)] border border-slate-200 bg-[var(--color-surface)] px-3 py-2 text-sm shadow-sm">
             {loading && (
-              <p className="px-3 py-2 text-sm text-slate-400">
+              <p className="text-slate-600">
                 Recherche de lieux…
               </p>
             )}
-
             {!loading && error && !suggestions.length && (
-              <p className="px-3 py-2 text-sm text-red-600">
+              <p className="text-red-700">
                 La recherche de lieux est momentanément indisponible.
               </p>
             )}
-
             {!loading && !error && suggestions.length === 0 && (
-              <p className="px-3 py-2 text-sm text-slate-400">Aucun résultat.</p>
+              <p className="text-slate-600">Aucun résultat.</p>
             )}
+          </div>
+        )}
 
+        {showListbox && (
+          <div
+            id={listboxId}
+            role="listbox"
+            className="mt-1 overflow-hidden rounded-[var(--radius-md)] border border-slate-200 bg-[var(--color-surface)] shadow-sm"
+          >
             {suggestions.map((suggestion, index) => (
               <button
                 id={`${listboxId}-option-${index}`}
@@ -240,12 +246,12 @@ export default function PlaceAutocomplete({
                   e.preventDefault();
                   selectSuggestion(suggestion);
                 }}
-                className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-100 ${
+                className={`block min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-slate-100 ${
                   index === activeIndex ? "bg-slate-100" : ""
                 }`}
               >
                 <span>{suggestion.label}</span>
-                <span className="ml-2 text-xs text-slate-400">
+                <span className="ml-2 text-xs text-slate-600">
                   {suggestion.latitude.toFixed(4)},{" "}
                   {suggestion.longitude.toFixed(4)}
                 </span>
@@ -268,7 +274,7 @@ export default function PlaceAutocomplete({
               value={latitudeValue}
               onChange={(e) => setLatitudeValue(e.target.value)}
               placeholder="Ex: 48.8566"
-              className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block min-h-11 w-full rounded-[var(--radius-md)] border border-slate-300 bg-[var(--color-surface)] px-3 py-2 text-base text-slate-900 sm:text-sm"
             />
           </label>
           <label className="block text-sm font-medium text-slate-700">
@@ -282,7 +288,7 @@ export default function PlaceAutocomplete({
               value={longitudeValue}
               onChange={(e) => setLongitudeValue(e.target.value)}
               placeholder="Ex: 2.3522"
-              className="mt-1 block w-full rounded-sm border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block min-h-11 w-full rounded-[var(--radius-md)] border border-slate-300 bg-[var(--color-surface)] px-3 py-2 text-base text-slate-900 sm:text-sm"
             />
           </label>
         </div>
