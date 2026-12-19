@@ -49,6 +49,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }),
   redirect: vi.fn((destination: string) => { throw new Error(`NEXT_REDIRECT:${destination}`); }),
+  useRouter: vi.fn(() => ({ refresh: vi.fn() })),
 }));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => ({
@@ -68,6 +69,7 @@ import EditUnionPage from "./app/admin/unions/[id]/edit/page";
 import FiliationsPage from "./app/admin/filiations/page";
 import EditFiliationPage from "./app/admin/filiations/[id]/edit/page";
 import GedcomPage, { importGedcomAction } from "./app/admin/gedcom/page";
+import BackupPage from "./app/admin/backup/page";
 
 type ServerAction = (formData: FormData) => Promise<unknown>;
 
@@ -190,6 +192,7 @@ describe("protected admin RSC surfaces and isolated login page", () => {
     await expect(EditFiliationPage({ params: Promise.resolve({ id: "7" }), searchParams: Promise.resolve({}) }))
       .rejects.toThrow("NEXT_REDIRECT:/admin/login");
     await expect(GedcomPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    await expect(BackupPage()).rejects.toThrow("NEXT_REDIRECT:/admin/login");
 
     expect(core.adminListPersons).not.toHaveBeenCalled();
     expect(core.adminListUnions).not.toHaveBeenCalled();

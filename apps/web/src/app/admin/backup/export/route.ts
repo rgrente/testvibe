@@ -1,4 +1,4 @@
-import { adminCreateBackup } from "@testvibe/core";
+import { adminCreateBackupStream } from "@testvibe/core";
 import { authorizeAdminReadRequest } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +15,13 @@ export async function GET(request: Request) {
   }
 
   try {
-    const archive = await adminCreateBackup();
+    const stream = await adminCreateBackupStream();
     const timestamp = new Date().toISOString().replaceAll(":", "-");
-    return new Response(new Uint8Array(archive), {
+    return new Response(stream, {
       status: 200,
       headers: {
-        "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="testvibe-backup-${timestamp}.json"`,
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Content-Disposition": `attachment; filename="testvibe-backup-${timestamp}.ndjson"`,
         ...NO_STORE_HEADERS,
       },
     });

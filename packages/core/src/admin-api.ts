@@ -58,7 +58,12 @@ import {
   listMediaByEvent,
   deleteMedia,
 } from "./media.js";
-import { importGedcom, exportGedcom } from "./gedcom.js";
+import {
+  importGedcom,
+  exportGedcom,
+  type GedcomExportOptions,
+  type GedcomImportOptions,
+} from "./gedcom.js";
 import { runExclusiveGenealogyOperation } from "./operation-coordinator.js";
 
 // ─── Person ──────────────────────────────────────────────────────────────────
@@ -152,8 +157,11 @@ export async function adminDeleteFiliation(id: number): Promise<void> {
  * @param gedcomText  Contenu textuel du fichier .ged.
  * @throws ValidationError si le fichier est malformé ou invalide.
  */
-export async function adminImportGedcom(gedcomText: string): Promise<void> {
-  return runExclusiveGenealogyOperation(() => importGedcom(defaultDb, gedcomText));
+export async function adminImportGedcom(
+  gedcomText: string,
+  options?: GedcomImportOptions,
+): Promise<void> {
+  return runExclusiveGenealogyOperation(() => importGedcom(defaultDb, gedcomText, options));
 }
 
 /**
@@ -161,8 +169,8 @@ export async function adminImportGedcom(gedcomText: string): Promise<void> {
  *
  * @returns Contenu textuel du fichier .ged généré.
  */
-export async function adminExportGedcom(): Promise<string> {
-  return exportGedcom(defaultDb);
+export async function adminExportGedcom(options?: GedcomExportOptions): Promise<string> {
+  return exportGedcom(defaultDb, options);
 }
 
 // ─── Event ────────────────────────────────────────────────────────────────────

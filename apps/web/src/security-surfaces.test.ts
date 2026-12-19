@@ -44,7 +44,7 @@ describe("mutating security surfaces", () => {
         expect(guardIndex, `${file} GET guard`).toBeGreaterThanOrEqual(0);
         expect(source, `${file} Cache-Control`).toContain("private, no-store");
         expect(body, `${file} GET uses private no-store header`).toMatch(/private,\s*no-store|NO_STORE_HEADERS/);
-        for (const call of ["adminCreateBackup(", "adminExportGedcom(", "geocodeSuggestions("]) {
+        for (const call of ["adminCreateBackup(", "adminCreateBackupStream(", "adminExportGedcom(", "geocodeSuggestions("]) {
           const callIndex = body.indexOf(call);
           if (callIndex >= 0) {
             expect(guardIndex, `${file} guard before ${call}`).toBeLessThan(callIndex);
@@ -74,6 +74,7 @@ describe("mutating security surfaces", () => {
       "src/app/admin/filiations/page.tsx",
       "src/app/admin/filiations/[id]/edit/page.tsx",
       "src/app/admin/gedcom/page.tsx",
+      "src/app/admin/backup/page.tsx",
     ];
     for (const relativePath of protectedFiles) {
       const source = await readFile(resolve(process.cwd(), relativePath), "utf8");
