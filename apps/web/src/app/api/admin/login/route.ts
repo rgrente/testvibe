@@ -1,6 +1,8 @@
 import {
   adminCreateSession,
+  adminIsGlobalLoginRateLimited,
   adminIsLoginRateLimited,
+  adminRecordGlobalLoginFailure,
   adminRecordLoginFailure,
   adminResetLoginFailures,
 } from "@testvibe/core";
@@ -9,6 +11,7 @@ import {
   clientFingerprint,
   getAdminSecret,
   isAllowedOrigin,
+  resolveCanonicalAdminOrigin,
   safeSecretEquals,
   SESSION_COOKIE_NAME,
   sessionCookieOptions,
@@ -16,7 +19,7 @@ import {
 } from "@/lib/session";
 
 export async function POST(request: Request) {
-  const canonicalOrigin = process.env.ADMIN_ORIGIN;
+  const canonicalOrigin = resolveCanonicalAdminOrigin(request.url);
   if (!canonicalOrigin || !isAllowedOrigin(canonicalOrigin, request.headers.get("origin"))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
@@ -27,7 +30,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Trusted proxy identity unavailable" }, { status: 503 });
   }
   const fingerprint = clientFingerprint(clientAddress, adminSecret || "unconfigured");
-  if (await adminIsLoginRateLimited(fingerprint)) {
+  if ((await adminIsLoginRateLimited(fingerprint)) || (await adminIsGlobalLoginRateLimited())) {
     return NextResponse.json({ error: "Too many attempts" }, {
       status: 429,
       headers: { "Retry-After": "900" },
@@ -38,6 +41,7 @@ export async function POST(request: Request) {
   const entered = formData.get("secret")?.toString() ?? "";
   if (!safeSecretEquals(entered, adminSecret)) {
     await adminRecordLoginFailure(fingerprint);
+    await adminRecordGlobalLoginFailure();
     return NextResponse.redirect(new URL("/admin/login?error=1", canonicalOrigin), 303);
   }
 
